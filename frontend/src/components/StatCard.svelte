@@ -106,7 +106,7 @@
   const isInteractive = $derived(typeof onclick === 'function');
 
   const cardClass = $derived(
-    `stat-card relative overflow-hidden group text-left w-full rounded-2xl border p-5 flex flex-col justify-between min-h-[156px] transition-[transform,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+    `stat-card relative overflow-hidden group text-left w-full rounded-2xl border p-3.5 sm:p-5 flex flex-col justify-between min-h-[144px] sm:min-h-[156px] transition-[transform,border-color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
       featured
         ? 'bg-gradient-to-br from-[#072448] via-[#0B4382] to-[#0277BD] border-[#0B4382] text-white shadow-sm hover:from-[#072448] hover:via-[#0D4A8C] hover:to-[#0284C7]'
         : `bg-gradient-to-br ${t.card}`
@@ -135,56 +135,55 @@
       ></span>
     {/if}
 
-    <div class="relative flex items-start justify-between gap-2.5 w-full">
-      <div class="flex items-center gap-2.5 min-w-0">
-        {#if Icon}
-          <span
-            aria-hidden="true"
-            class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 {featured
-              ? 'bg-white/15 border border-white/25 text-white'
-              : t.chip}"
-          >
-            <Icon class="w-[18px] h-[18px]" strokeWidth={2.1} />
-          </span>
-        {/if}
+    <div class="relative flex flex-wrap sm:flex-nowrap items-center sm:items-start justify-between gap-2 w-full">
+      {#if Icon}
         <span
-          class="text-[13px] font-bold tracking-[-0.01em] leading-tight {featured
-            ? 'text-sky-100'
-            : t.label}"
+          aria-hidden="true"
+          class="order-1 w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0 {featured
+            ? 'bg-white/15 border border-white/25 text-white'
+            : t.chip}"
         >
-          {label}
+          <Icon class="w-4 h-4 sm:w-[18px] sm:h-[18px]" strokeWidth={2.1} />
         </span>
-      </div>
+      {/if}
 
       {#if badge}
         <span
-          class="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider {featured
+          class="order-2 sm:order-3 sm:ml-auto shrink-0 rounded-full px-2 sm:px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider {featured
             ? 'bg-white/15 text-sky-100 border border-white/20'
             : t.pill}"
         >
           {badge}
         </span>
       {/if}
+
+      <span
+        class="order-3 sm:order-2 w-full sm:w-auto sm:flex-1 sm:min-w-0 sm:self-center text-xs sm:text-[13px] font-bold tracking-[-0.01em] leading-snug mt-1 sm:mt-0 {featured
+          ? 'text-sky-100'
+          : t.label}"
+      >
+        {label}
+      </span>
     </div>
 
-    <div class="relative mt-4 mb-3">
+    <div class="relative mt-3 sm:mt-4 mb-2.5 sm:mb-3">
       {#if loading}
         <div
-          class="h-9 w-24 rounded-lg animate-pulse motion-reduce:animate-none {featured
+          class="h-8 sm:h-9 w-20 sm:w-24 rounded-lg animate-pulse motion-reduce:animate-none {featured
             ? 'bg-white/20'
             : 'bg-slate-200/80'}"
         ></div>
       {:else}
         <div class="flex items-baseline gap-1.5">
           <span
-            class="font-heading text-3xl sm:text-[34px] font-extrabold leading-none tracking-tight tabular-nums {featured
+            class="font-heading text-2xl sm:text-[34px] font-extrabold leading-none tracking-tight tabular-nums {featured
               ? 'text-white'
               : 'text-[#072448]'}"
           >
             {#if numeric}<CountUp {value} />{:else}{value}{/if}
           </span>
           {#if unit}
-            <span class="text-xs font-semibold {featured ? 'text-sky-100/90' : 'text-slate-600'}">
+            <span class="text-[11px] sm:text-xs font-semibold {featured ? 'text-sky-100/90' : 'text-slate-600'}">
               {unit}
             </span>
           {/if}
@@ -192,7 +191,7 @@
       {/if}
     </div>
 
-    <div class="relative space-y-2 w-full">
+    <div class="relative space-y-1.5 sm:space-y-2 w-full">
       {#if clampedRatio !== null}
         <div
           class="h-1.5 w-full rounded-full overflow-hidden {featured ? 'bg-white/20' : t.off}"
@@ -209,7 +208,7 @@
       {/if}
 
       {#if sub}
-        <p class="text-xs font-medium truncate {featured ? 'text-sky-100/95' : t.sub}">
+        <p class="text-[11px] sm:text-xs font-medium truncate {featured ? 'text-sky-100/95' : t.sub}">
           {sub}
         </p>
       {/if}
@@ -224,56 +223,55 @@
       ></span>
     {/if}
 
-    <div class="relative flex items-start justify-between gap-2.5 w-full">
-      <div class="flex items-center gap-2.5 min-w-0">
-        {#if Icon}
-          <span
-            aria-hidden="true"
-            class="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 {featured
-              ? 'bg-white/15 border border-white/25 text-white'
-              : t.chip}"
-          >
-            <Icon class="w-[18px] h-[18px]" strokeWidth={2.1} />
-          </span>
-        {/if}
+    <div class="relative flex flex-wrap sm:flex-nowrap items-center sm:items-start justify-between gap-2 w-full">
+      {#if Icon}
         <span
-          class="text-[13px] font-bold tracking-[-0.01em] leading-tight {featured
-            ? 'text-sky-100'
-            : t.label}"
+          aria-hidden="true"
+          class="order-1 w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center shrink-0 {featured
+            ? 'bg-white/15 border border-white/25 text-white'
+            : t.chip}"
         >
-          {label}
+          <Icon class="w-4 h-4 sm:w-[18px] sm:h-[18px]" strokeWidth={2.1} />
         </span>
-      </div>
+      {/if}
 
       {#if badge}
         <span
-          class="shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider {featured
+          class="order-2 sm:order-3 sm:ml-auto shrink-0 rounded-full px-2 sm:px-2.5 py-0.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-wider {featured
             ? 'bg-white/15 text-sky-100 border border-white/20'
             : t.pill}"
         >
           {badge}
         </span>
       {/if}
+
+      <span
+        class="order-3 sm:order-2 w-full sm:w-auto sm:flex-1 sm:min-w-0 sm:self-center text-xs sm:text-[13px] font-bold tracking-[-0.01em] leading-snug mt-1 sm:mt-0 {featured
+          ? 'text-sky-100'
+          : t.label}"
+      >
+        {label}
+      </span>
     </div>
 
-    <div class="relative mt-4 mb-3">
+    <div class="relative mt-3 sm:mt-4 mb-2.5 sm:mb-3">
       {#if loading}
         <div
-          class="h-9 w-24 rounded-lg animate-pulse motion-reduce:animate-none {featured
+          class="h-8 sm:h-9 w-20 sm:w-24 rounded-lg animate-pulse motion-reduce:animate-none {featured
             ? 'bg-white/20'
             : 'bg-slate-200/80'}"
         ></div>
       {:else}
         <div class="flex items-baseline gap-1.5">
           <span
-            class="font-heading text-3xl sm:text-[34px] font-extrabold leading-none tracking-tight tabular-nums {featured
+            class="font-heading text-2xl sm:text-[34px] font-extrabold leading-none tracking-tight tabular-nums {featured
               ? 'text-white'
               : 'text-[#072448]'}"
           >
             {#if numeric}<CountUp {value} />{:else}{value}{/if}
           </span>
           {#if unit}
-            <span class="text-xs font-semibold {featured ? 'text-sky-100/90' : 'text-slate-600'}">
+            <span class="text-[11px] sm:text-xs font-semibold {featured ? 'text-sky-100/90' : 'text-slate-600'}">
               {unit}
             </span>
           {/if}
@@ -281,7 +279,7 @@
       {/if}
     </div>
 
-    <div class="relative space-y-2 w-full">
+    <div class="relative space-y-1.5 sm:space-y-2 w-full">
       {#if clampedRatio !== null}
         <div
           class="h-1.5 w-full rounded-full overflow-hidden {featured ? 'bg-white/20' : t.off}"
@@ -298,7 +296,7 @@
       {/if}
 
       {#if sub}
-        <p class="text-xs font-medium truncate {featured ? 'text-sky-100/95' : t.sub}">
+        <p class="text-[11px] sm:text-xs font-medium truncate {featured ? 'text-sky-100/95' : t.sub}">
           {sub}
         </p>
       {/if}

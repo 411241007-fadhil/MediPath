@@ -331,7 +331,7 @@
   <main
     id="konten-utama"
     tabindex="-1"
-    class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5"
+    class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:pt-8 lg:pb-10 space-y-5"
   >
     <!-- Bar Navigasi Atas -->
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -998,7 +998,7 @@
           <button
             type="submit"
             disabled={saving}
-            class="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#083366] hover:to-[#01649E] text-white font-semibold text-sm shadow-sm hover:shadow transition-all disabled:opacity-60"
+            class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#083366] hover:to-[#01649E] text-white font-semibold text-sm shadow-sm hover:shadow transition-all disabled:opacity-60"
           >
             <Save class="w-4 h-4" />
             <span>{saving ? 'Menyimpan Perubahan...' : 'Simpan Perubahan'}</span>

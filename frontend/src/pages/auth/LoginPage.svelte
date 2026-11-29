@@ -46,18 +46,18 @@
   }
 </script>
 
-<div class="min-h-dvh grid grid-cols-1 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-  <!-- Sisi hero: warna asli .board tetap utuh, gaya denyut ECG menyamai DetailAkunPage -->
+<div class="min-h-dvh flex flex-col lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+  <!-- Sisi hero: ringkas sebagai header di mobile, tampil penuh di desktop -->
   <section
     aria-label="Tentang MediPath"
-    class="board login-board on-dark relative px-5 sm:px-12 lg:px-10 xl:px-14 pt-6 sm:pt-7 pb-16 sm:pb-20 lg:py-6 lg:pb-24 flex flex-col justify-between gap-6 lg:min-h-dvh"
+    class="board login-board on-dark relative overflow-hidden px-4 sm:px-8 lg:px-10 xl:px-14 py-3.5 sm:py-4 lg:py-6 lg:pb-24 flex flex-col justify-between gap-6 lg:min-h-dvh"
   >
     <!-- Latar Garis Gelombang Denyut Jantung (ECG Monitor - identik DetailAkunPage) -->
     <svg
       aria-hidden="true"
       viewBox="0 0 900 120"
       preserveAspectRatio="none"
-      class="pointer-events-none absolute inset-x-0 bottom-1 z-0 w-full h-20 sm:h-24 opacity-90"
+      class="pointer-events-none absolute inset-x-0 bottom-0 lg:bottom-1 z-0 w-full h-12 sm:h-16 lg:h-24 opacity-65 lg:opacity-90"
     >
       <defs>
         <linearGradient id="login-ecg-pulse-grad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -91,13 +91,13 @@
     </svg>
 
     <div class="relative z-10 flex items-center justify-between gap-3">
-      <div class="flex items-center gap-3 min-w-0">
-        <Logo size={40} tone="light" />
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <Logo size={38} tone="light" />
         <div class="leading-none min-w-0">
-          <span class="font-heading font-extrabold text-[1.15rem] sm:text-[1.25rem] tracking-tight block">
+          <span class="font-heading font-extrabold text-[1.1rem] sm:text-[1.25rem] tracking-tight block">
             MediPath
           </span>
-          <span class="text-[11px] sm:text-xs font-medium text-white/70 mt-1.5 block truncate">
+          <span class="text-[11px] sm:text-xs font-medium text-white/75 mt-1 block truncate">
             UPTD Puskesmas Jatirangga
           </span>
         </div>
@@ -112,7 +112,7 @@
       </span>
     </div>
 
-    <div class="relative z-10 space-y-5 xl:space-y-7 my-auto" data-stagger>
+    <div class="hidden lg:block relative z-10 space-y-5 xl:space-y-7 my-auto" data-stagger>
       <div class="space-y-3 sm:space-y-4 max-w-xl">
         <span class="inline-flex items-center gap-2 text-[11px] sm:text-[12px] font-bold uppercase tracking-[0.16em] text-signal">
           <span class="w-6 h-px bg-signal"></span>
@@ -178,17 +178,17 @@
   </section>
 
   <!-- Sisi formulir -->
-  <section class="flex items-center justify-center px-4 sm:px-10 py-7 sm:py-8 lg:py-6 pb-[max(1.75rem,env(safe-area-inset-bottom))] relative">
+  <section class="flex-1 flex items-start sm:items-center justify-center px-4 sm:px-10 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:py-8 lg:py-6 relative">
     <div class="w-full max-w-[24.5rem]">
-      <div data-stagger class="rounded-[26px] bg-white ring-1 ring-ink/[0.07] shadow-card p-6 sm:p-8">
-        <div class="mb-5 sm:mb-6">
+      <div data-stagger class="rounded-[26px] bg-white ring-1 ring-ink/[0.07] shadow-card p-5 sm:p-8">
+        <div class="mb-4 sm:mb-6">
           <span class="inline-flex items-center gap-1.5 rounded-full bg-tealMed-light text-tealMed text-[11px] font-bold uppercase tracking-[0.14em] px-3 py-1.5">
             <ShieldCheck class="w-3.5 h-3.5" /> Portal pelayanan
           </span>
-          <h1 class="font-heading text-[1.9rem] sm:text-[2.1rem] font-extrabold text-ink tracking-[-0.03em] leading-none mt-3">
+          <h1 class="font-heading text-[1.75rem] sm:text-[2.1rem] font-extrabold text-ink tracking-[-0.03em] leading-none mt-2.5 sm:mt-3">
             Masuk
           </h1>
-          <p class="text-sm text-muted mt-2 leading-relaxed">
+          <p class="text-xs sm:text-sm text-muted mt-1.5 sm:mt-2 leading-relaxed">
             Untuk pasien, admin loket, dokter, dan apoteker.
           </p>
         </div>
@@ -203,9 +203,9 @@
           </div>
         {/if}
 
-        <form onsubmit={handleSubmit} autocomplete="off" class="space-y-4" novalidate>
+        <form onsubmit={handleSubmit} autocomplete="off" class="space-y-3.5 sm:space-y-4" novalidate>
           <div>
-            <label for="login-identifier" class="block text-sm font-bold text-ink mb-2">
+            <label for="login-identifier" class="block text-sm font-bold text-ink mb-1.5 sm:mb-2">
               Email, username, atau NIK
             </label>
             <div class="relative group">
@@ -219,13 +219,13 @@
                 autocomplete="off"
                 bind:value={identifier}
                 placeholder="ahmad.fauzi atau 16 digit NIK"
-                class="w-full min-h-[48px] pl-12 pr-4 rounded-2xl border border-slate-300 bg-white text-base text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow]"
+                class="w-full min-h-[46px] sm:min-h-[48px] pl-12 pr-4 rounded-2xl border border-slate-300 bg-white text-base text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow]"
               />
             </div>
           </div>
 
           <div>
-            <label for="login-password" class="block text-sm font-bold text-ink mb-2">Kata sandi</label>
+            <label for="login-password" class="block text-sm font-bold text-ink mb-1.5 sm:mb-2">Kata sandi</label>
             <div class="relative group">
               <Lock
                 class="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400 transition-colors group-focus-within:text-tealMed pointer-events-none"
@@ -237,7 +237,7 @@
                 autocomplete="new-password"
                 bind:value={password}
                 placeholder="Masukkan kata sandi"
-                class="w-full min-h-[48px] pl-12 pr-14 rounded-2xl border border-slate-300 bg-white text-base text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow]"
+                class="w-full min-h-[46px] sm:min-h-[48px] pl-12 pr-14 rounded-2xl border border-slate-300 bg-white text-base text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow]"
               />
               <button
                 type="button"
@@ -258,7 +258,7 @@
           <button
             type="submit"
             disabled={isSubmitting}
-            class="group w-full min-h-[48px] rounded-2xl bg-tealMed text-white text-base inline-flex items-center justify-center gap-2 cursor-pointer"
+            class="group w-full min-h-[46px] sm:min-h-[48px] rounded-2xl bg-tealMed text-white text-base inline-flex items-center justify-center gap-2 cursor-pointer"
           >
             <span>{isSubmitting ? 'Memeriksa akun...' : 'Masuk'}</span>
             {#if !isSubmitting}
@@ -267,16 +267,16 @@
           </button>
         </form>
 
-        <div class="mt-5 sm:mt-6 pt-4 sm:pt-5 border-t border-ink/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
+        <div class="mt-4 sm:mt-6 pt-3.5 sm:pt-5 border-t border-ink/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 text-sm">
           <span class="text-muted">Pasien baru dan belum punya akun?</span>
-          <a href="/register" use:link class="min-h-[44px] sm:min-h-0 inline-flex items-center font-bold text-tealMed hover:text-tealMed-hover link-draw self-start">
+          <a href="/register" use:link class="min-h-[40px] sm:min-h-0 inline-flex items-center font-bold text-tealMed hover:text-tealMed-hover link-draw self-start">
             Daftar akun pasien
           </a>
         </div>
       </div>
 
-      <p class="mt-4 px-2 flex items-start gap-2 text-[13px] text-muted leading-relaxed">
-        <Clock class="w-4 h-4 text-tealMed shrink-0 mt-1" />
+      <p class="mt-3.5 sm:mt-4 px-2 flex items-start gap-2 text-xs sm:text-[13px] text-muted leading-relaxed">
+        <Clock class="w-4 h-4 text-tealMed shrink-0 mt-0.5" />
         <span>Sesi tiap tab terpisah demi keamanan data medis. Loket buka 07.30–14.30 WIB.</span>
       </p>
     </div>
@@ -289,7 +289,4 @@
     content: none !important;
     display: none !important;
   }
-
-
-
 </style>

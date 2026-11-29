@@ -1,3 +1,4 @@
+<!-- frontend/src/pages/apoteker/WorkspaceApoteker.svelte -->
 <script>
   import StatCard from '../../components/StatCard.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
@@ -70,6 +71,7 @@
   let obatList = $state([]);
   let loading = $state(true);
   let processingId = $state(null);
+  let restockingId = $state(null);
 
   // Input jumlah tambah stok bebas per id_obat
   let customStokMap = $state({});
@@ -79,15 +81,19 @@
   let addModalVisible = $state(false);
   let newObat = $state({ ...EMPTY_OBAT });
   let savingObat = $state(false);
-  let namaObatInputEl = $state(null);
 
   // Modal Atur Stok & Batas Minimum Obat
   let editingObat = $state(null);
   let editModalVisible = $state(false);
   let updatingObat = $state(false);
-  let editStokInputEl = $state(null);
 
   let workspaceContentEl = $state(null);
+
+  function unlockAutofillGuard(e) {
+    if (e.currentTarget?.hasAttribute('readonly')) {
+      e.currentTarget.removeAttribute('readonly');
+    }
+  }
 
   async function loadFarmasiData(silent = false) {
     if (!silent) loading = true;
@@ -133,9 +139,6 @@
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         addModalVisible = true;
-        setTimeout(() => {
-          namaObatInputEl?.focus({ preventScroll: true });
-        }, 180);
       });
     });
   }
@@ -154,9 +157,6 @@
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         editModalVisible = true;
-        setTimeout(() => {
-          editStokInputEl?.focus({ preventScroll: true });
-        }, 180);
       });
     });
   }
@@ -191,6 +191,7 @@
   });
 
   async function handleUpdateStatusResep(resep, statusBaru) {
+    if (processingId !== null) return;
     processingId = resep.id_resep;
     try {
       const res = await api.patch(`/farmasi/resep/${resep.id_resep}/status`, {
@@ -210,6 +211,7 @@
   }
 
   async function handleSerahkanObat(resep) {
+    if (processingId !== null) return;
     const items = Array.isArray(resep.items) ? resep.items : [];
     const isSemuaResepLuar = items.length > 0 && items.every((it) => toBool(it.is_resep_luar));
 
@@ -243,12 +245,14 @@
   }
 
   async function handleTambahStok(obat, jumlahInput) {
+    if (restockingId !== null) return;
     const tambahan = Number(jumlahInput);
     if (!tambahan || tambahan <= 0) {
       toast.warning('Masukkan jumlah penambahan stok minimal 1 unit.', 'Jumlah Tidak Valid');
       return;
     }
 
+    restockingId = obat.id_obat;
     const stokBaru = Number(obat.stok_tersedia) + tambahan;
     try {
       await api.patch(`/farmasi/obat/${obat.id_obat}`, {
@@ -263,12 +267,14 @@
       await loadFarmasiData(true);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal memperbarui stok obat.');
+    } finally {
+      restockingId = null;
     }
   }
 
   async function handleSaveEditObat(e) {
     e.preventDefault();
-    if (!editingObat) return;
+    if (!editingObat || updatingObat) return;
     updatingObat = true;
     try {
       const res = await api.patch(`/farmasi/obat/${editingObat.id_obat}`, {
@@ -294,7 +300,7 @@
 
   async function handleCreateObat(e) {
     e.preventDefault();
-    if (!newObat.nama_obat.trim()) return;
+    if (!newObat.nama_obat.trim() || savingObat) return;
     savingObat = true;
     try {
       const res = await api.post('/farmasi/obat', {
@@ -431,12 +437,12 @@
   <main
     id="konten-utama"
     tabindex="-1"
-    class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 pb-28 space-y-6"
+    class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 space-y-5 sm:space-y-6"
   >
     <!-- Header Workspace Apoteker (Deep Azure Medical) -->
-    <div class="page-head flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div class="space-y-1">
-        <div class="flex flex-wrap items-center gap-2.5">
+    <div class="page-head flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4">
+      <div class="space-y-1 min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
           <span class="text-[11px] font-bold uppercase tracking-[0.12em] text-[#0D4A8C]">
             Unit Farmasi & Apotek • Puskesmas Jatirangga
           </span>
@@ -459,7 +465,7 @@
         type="button"
         onclick={() => loadFarmasiData(false)}
         disabled={loading}
-        class="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-sky-200/90 bg-sky-50/80 text-xs sm:text-sm font-semibold text-[#0D4A8C] hover:bg-sky-100/90 hover:border-sky-300 active:scale-[0.98] disabled:opacity-60 shadow-2xs self-start sm:self-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        class="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-sky-200/90 bg-sky-50/80 text-xs sm:text-sm font-semibold text-[#0D4A8C] hover:bg-sky-100/90 hover:border-sky-300 active:scale-[0.98] disabled:opacity-60 shadow-2xs shrink-0 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
       >
         <RefreshCw class="w-4 h-4 text-[#0D4A8C] {loading ? 'animate-spin' : ''}" />
         <span>Segarkan Data</span>
@@ -467,7 +473,7 @@
     </div>
 
     <!-- 4 Kartu KPI Farmasi -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <div class="grid grid-cols-1 min-[360px]:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
       <StatCard
         label="Sedang Disiapkan"
         value={stats.perluDisiapkan}
@@ -541,7 +547,7 @@
             obatStockFilter = 'menipis';
             switchMainTab('stok', true);
           }}
-          class="min-h-[38px] inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white font-bold whitespace-nowrap shrink-0 self-start sm:self-center shadow-2xs transition-all"
+          class="min-h-[38px] w-full sm:w-auto inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white font-bold whitespace-nowrap shrink-0 shadow-2xs transition-all"
         >
           Kelola Stok Obat →
         </button>
@@ -551,21 +557,22 @@
     <!-- Tab Utama Apoteker -->
     <div
       bind:this={workspaceContentEl}
-      class="scroll-mt-20 sticky top-[calc(var(--topbar-h)+0.5rem)] z-20 bg-white/95 border border-slate-200/95 rounded-2xl p-2 shadow-sm flex flex-wrap items-center justify-between gap-2"
+      class="scroll-mt-20 sticky top-[calc(var(--topbar-h)+0.5rem)] z-20 bg-white/95 border border-slate-200/95 rounded-2xl p-2 shadow-sm"
     >
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
         <button
           type="button"
           onclick={() => switchMainTab('resep')}
-          class="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {activeTab ===
+          class="min-h-[42px] inline-flex items-center justify-center sm:justify-start gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {activeTab ===
           'resep'
             ? 'bg-[#072448] text-white border-[#072448] shadow-xs'
             : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:bg-sky-50/60 hover:border-sky-300 hover:text-[#0D4A8C]'}"
         >
-          <Pill class="w-4 h-4 {activeTab === 'resep' ? 'text-sky-300' : 'text-[#0D4A8C]'}" />
-          <span>Resep Digital Masuk</span>
+          <Pill class="w-4 h-4 shrink-0 {activeTab === 'resep' ? 'text-sky-300' : 'text-[#0D4A8C]'}" />
+          <span class="truncate">Resep Masuk</span>
           <span
-            class="px-2 py-0.5 rounded-md font-mono text-[11px] tabular-nums {activeTab === 'resep'
+            class="px-1.5 sm:px-2 py-0.5 rounded-md font-mono text-[11px] tabular-nums shrink-0 {activeTab ===
+            'resep'
               ? 'bg-white/20 text-white'
               : 'bg-slate-200/80 text-slate-700'}"
           >
@@ -576,15 +583,16 @@
         <button
           type="button"
           onclick={() => switchMainTab('stok')}
-          class="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {activeTab ===
+          class="min-h-[42px] inline-flex items-center justify-center sm:justify-start gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {activeTab ===
           'stok'
             ? 'bg-[#0D4A8C] text-white border-[#0D4A8C] shadow-xs'
             : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:bg-sky-50/60 hover:border-sky-300 hover:text-[#0D4A8C]'}"
         >
-          <Package class="w-4 h-4 {activeTab === 'stok' ? 'text-sky-200' : 'text-[#0284C7]'}" />
-          <span>Kelola Stok Obat</span>
+          <Package class="w-4 h-4 shrink-0 {activeTab === 'stok' ? 'text-sky-200' : 'text-[#0284C7]'}" />
+          <span class="truncate">Stok Obat</span>
           <span
-            class="px-2 py-0.5 rounded-md font-mono text-[11px] tabular-nums {activeTab === 'stok'
+            class="px-1.5 sm:px-2 py-0.5 rounded-md font-mono text-[11px] tabular-nums shrink-0 {activeTab ===
+            'stok'
               ? 'bg-white/20 text-white'
               : 'bg-slate-200/80 text-slate-700'}"
           >
@@ -606,7 +614,9 @@
           <!-- Bar Filter Status & Pencarian Resep -->
           <div class="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-4 shadow-card space-y-3">
             <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-              <div class="flex flex-wrap items-center gap-2">
+              <div
+                class="flex items-center gap-2 overflow-x-auto pb-1 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible"
+              >
                 {#each resepFilterTabs as tab (tab.id)}
                   {@const Icon = tab.icon}
                   {@const active = !hasResepSearch && resepFilter === tab.id}
@@ -616,9 +626,9 @@
                       resepSearch = '';
                       resepFilter = tab.id;
                     }}
-                    class="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {active
+                    class="shrink-0 min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {active
                       ? tab.activeClass
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40 hover:-translate-y-0.5'}"
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40'}"
                   >
                     <Icon class="w-3.5 h-3.5 {active ? 'text-white' : tab.idleIcon}" />
                     <span>{tab.label}</span>
@@ -639,10 +649,12 @@
                 />
                 <input
                   type="search"
+                  name="search_resep_farmasi"
+                  autocomplete="off"
                   aria-label="Cari resep"
                   bind:value={resepSearch}
                   placeholder="Cari pasien, no. antrean, dokter, obat..."
-                  class="w-full min-h-[40px] pl-10 pr-8 py-2 rounded-xl border border-slate-200/95 bg-white text-xs sm:text-sm text-[#072448] placeholder:text-slate-400 shadow-2xs transition-all duration-150 focus:border-[#0277BD] focus:outline-none focus:ring-2 focus:ring-[#0277BD]/20"
+                  class="w-full min-h-[42px] pl-10 pr-8 py-2 rounded-xl border border-slate-200/95 bg-white text-base sm:text-sm text-[#072448] placeholder:text-slate-400 shadow-2xs transition-all duration-150 focus:border-[#0277BD] focus:outline-none focus:ring-2 focus:ring-[#0277BD]/20"
                 />
                 {#if hasResepSearch}
                   <button
@@ -680,10 +692,10 @@
           </div>
 
           {#if loading && safeResepList.length === 0}
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
               {#each [1, 2] as n (n)}
                 <div
-                  class="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-card space-y-4 animate-pulse"
+                  class="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-card space-y-4 animate-pulse"
                 >
                   <div class="h-14 bg-slate-200 rounded-2xl"></div>
                   <div class="h-24 bg-slate-100 rounded-2xl"></div>
@@ -711,7 +723,7 @@
               {/if}
             </div>
           {:else}
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 items-stretch">
               {#each filteredResepList as resep (resep.id_resep)}
                 {@const displayStatus =
                   resep.status_penyiapan === 'Diterima' ? 'Sedang Disiapkan' : resep.status_penyiapan}
@@ -720,7 +732,7 @@
                 {@const items = resepItemsOf(resep)}
                 {@const semuaLuar = isSemuaLuar(resep)}
                 <article
-                  class="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-card flex flex-col justify-between gap-4 transition-all duration-200 hover:border-sky-300 hover:shadow-md"
+                  class="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-6 shadow-card flex flex-col justify-between gap-4 transition-all duration-200 hover:border-sky-300 hover:shadow-md"
                 >
                   <div class="space-y-4 min-w-0">
                     <!-- Header Kartu Resep -->
@@ -934,7 +946,7 @@
 
             <!-- Bilah Footer Daftar Resep -->
             <div
-              class="bg-white border border-slate-200/90 rounded-2xl px-5 py-3.5 text-xs text-muted flex flex-wrap items-center justify-between gap-2"
+              class="bg-white border border-slate-200/90 rounded-2xl px-4 sm:px-5 py-3.5 text-xs text-muted flex flex-wrap items-center justify-between gap-2"
             >
               <span>
                 Menampilkan
@@ -950,7 +962,7 @@
         <!-- KONTEN TAB 2: KELOLA STOK OBAT -->
         <div class="bg-white border border-slate-200/90 rounded-2xl shadow-card overflow-hidden">
           <div
-            class="px-5 sm:px-6 py-4 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+            class="px-4 sm:px-6 py-4 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
           >
             <div>
               <h2 class="font-heading font-bold text-base text-[#072448]">
@@ -961,14 +973,14 @@
               </p>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2.5">
+            <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
               <div
-                class="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/80"
+                class="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100/90 border border-slate-200/80"
               >
                 <button
                   type="button"
                   onclick={() => (obatStockFilter = 'semua')}
-                  class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-all {obatStockFilter ===
+                  class="min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition-all {obatStockFilter ===
                   'semua'
                     ? 'bg-white text-[#072448] shadow-2xs'
                     : 'text-slate-600 hover:text-ink'}"
@@ -978,7 +990,7 @@
                 <button
                   type="button"
                   onclick={() => (obatStockFilter = 'menipis')}
-                  class="min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-all {obatStockFilter ===
+                  class="min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition-all {obatStockFilter ===
                   'menipis'
                     ? 'bg-rose-600 text-white shadow-2xs'
                     : 'text-rose-700 hover:bg-rose-50'}"
@@ -993,10 +1005,12 @@
                 />
                 <input
                   type="search"
+                  name="search_obat_farmasi"
+                  autocomplete="off"
                   aria-label="Cari obat"
                   bind:value={obatSearch}
                   placeholder="Cari nama, jenis, poli, satuan..."
-                  class="w-full min-h-[40px] pl-9 pr-8 py-2 rounded-xl border border-slate-200/95 bg-white text-xs sm:text-sm text-[#072448] placeholder:text-slate-400 shadow-2xs transition-all duration-150 focus:border-[#0277BD] focus:outline-none focus:ring-2 focus:ring-[#0277BD]/20"
+                  class="w-full min-h-[42px] pl-9 pr-8 py-2 rounded-xl border border-slate-200/95 bg-white text-base sm:text-sm text-[#072448] placeholder:text-slate-400 shadow-2xs transition-all duration-150 focus:border-[#0277BD] focus:outline-none focus:ring-2 focus:ring-[#0277BD]/20"
                 />
                 {#if obatSearch.trim().length > 0}
                   <button
@@ -1013,7 +1027,7 @@
               <button
                 type="button"
                 onclick={openAddObatModal}
-                class="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs font-semibold whitespace-nowrap shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                class="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs font-semibold whitespace-nowrap shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
               >
                 <PlusCircle class="w-4 h-4 shrink-0" />
                 <span>Tambah Obat Baru</span>
@@ -1021,7 +1035,131 @@
             </div>
           </div>
 
-          <div class="overflow-x-auto">
+          <!-- TAMPILAN KARTU MOBILE (< md) -->
+          <div class="md:hidden divide-y divide-slate-200/80">
+            {#if loading && safeObatList.length === 0}
+              {#each [1, 2, 3] as n (n)}
+                <div class="p-4 space-y-3 animate-pulse">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="h-4 w-40 bg-slate-200 rounded"></div>
+                    <div class="h-6 w-20 bg-slate-100 rounded-lg"></div>
+                  </div>
+                  <div class="h-10 bg-slate-100 rounded-xl"></div>
+                  <div class="h-9 bg-slate-100 rounded-xl"></div>
+                </div>
+              {/each}
+            {:else if filteredObatList.length === 0}
+              <div class="p-5">
+                <EmptyState
+                  title="Obat tidak ditemukan"
+                  desc="Tidak ada data obat yang sesuai pencarian. Periksa ejaan atau tambahkan obat baru ke inventaris."
+                />
+              </div>
+            {:else}
+              {#each filteredObatList as obat (obat.id_obat)}
+                {@const isLow = Number(obat.stok_tersedia) <= Number(obat.stok_minimum || 10)}
+                {@const customVal = customStokMap[obat.id_obat] ?? ''}
+                {@const isRestocking = restockingId === obat.id_obat}
+                <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
+                  <!-- Baris 1: Nama Obat & Alokasi Poli -->
+                  <div class="flex items-start justify-between gap-2.5">
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-1.5">
+                        <p class="font-heading font-bold text-sm text-[#072448] leading-snug break-words">
+                          {obat.nama_obat}
+                        </p>
+                        {#if isLow}
+                          <span
+                            class="w-2 h-2 rounded-full bg-rose-500 shrink-0"
+                            title="Stok menipis di bawah batas minimum"
+                          ></span>
+                        {/if}
+                      </div>
+                      <p class="text-xs text-muted mt-0.5">{obat.jenis_obat}</p>
+                    </div>
+
+                    <span
+                      class="px-2 py-0.5 rounded-lg border text-[11px] font-semibold shrink-0 {obat.poli
+                        ? getPoliBadgeStyle(obat.poli)
+                        : 'bg-slate-50 border-slate-200 text-slate-600'}"
+                    >
+                      {obat.poli || 'Semua Poli'}
+                    </span>
+                  </div>
+
+                  <!-- Baris 2: Stok Tersedia, Batas Min. & Tombol Atur Manual -->
+                  <div
+                    class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 flex items-center justify-between gap-2"
+                  >
+                    <div class="space-y-1">
+                      <span
+                        class="inline-block px-2.5 py-0.5 rounded-lg font-mono tabular-nums font-bold text-xs {isLow
+                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}"
+                      >
+                        Stok: {obat.stok_tersedia} {obat.satuan}
+                      </span>
+                      <p class="text-[11px] font-mono tabular-nums text-muted">
+                        Batas Min: {obat.stok_minimum} {obat.satuan}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onclick={() => openEditObatModal(obat)}
+                      class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50/90 hover:bg-amber-600 hover:border-amber-600 hover:text-white text-xs font-semibold text-amber-800 whitespace-nowrap active:scale-95 transition-all shrink-0"
+                    >
+                      <SlidersHorizontal class="w-3.5 h-3.5 shrink-0" />
+                      <span>Atur Stok</span>
+                    </button>
+                  </div>
+
+                  <!-- Baris 3: Tambah Stok Cepat -->
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="1"
+                      aria-label="Jumlah tambah stok {obat.nama_obat}"
+                      value={customVal}
+                      disabled={isRestocking}
+                      oninput={(e) =>
+                        (customStokMap = { ...customStokMap, [obat.id_obat]: e.target.value })}
+                      onkeydown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleTambahStok(obat, customVal);
+                        }
+                      }}
+                      placeholder="Jml..."
+                      class="flex-1 min-w-[74px] min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-300 font-mono tabular-nums text-base sm:text-xs text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all"
+                    />
+                    <button
+                      type="button"
+                      disabled={isRestocking}
+                      onclick={() => handleTambahStok(obat, customVal)}
+                      class="min-h-[38px] inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl bg-[#0D4A8C] hover:bg-[#072448] text-white text-xs font-semibold whitespace-nowrap active:scale-95 transition-all disabled:opacity-60"
+                    >
+                      <Plus class="w-3.5 h-3.5 shrink-0" />
+                      <span>Tambah</span>
+                    </button>
+                    {#each [10, 50] as qty (qty)}
+                      <button
+                        type="button"
+                        disabled={isRestocking}
+                        onclick={() => handleTambahStok(obat, qty)}
+                        class="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/80 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white text-xs font-mono tabular-nums font-bold text-[#0D4A8C] active:scale-95 transition-all disabled:opacity-60"
+                      >
+                        +{qty}
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+              {/each}
+            {/if}
+          </div>
+
+          <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+          <div class="hidden md:block overflow-x-auto">
             <table use:stackTable class="w-full text-left text-sm">
               <thead
                 class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-muted border-b border-slate-200"
@@ -1064,6 +1202,7 @@
                   {#each filteredObatList as obat (obat.id_obat)}
                     {@const isLow = Number(obat.stok_tersedia) <= Number(obat.stok_minimum || 10)}
                     {@const customVal = customStokMap[obat.id_obat] ?? ''}
+                    {@const isRestocking = restockingId === obat.id_obat}
                     <tr class="hover:bg-sky-50/35 transition-colors duration-150">
                       <td class="px-5 py-3.5 font-semibold text-ink">
                         <div class="flex items-center gap-2">
@@ -1107,6 +1246,7 @@
                             min="1"
                             aria-label="Jumlah tambah stok {obat.nama_obat}"
                             value={customVal}
+                            disabled={isRestocking}
                             oninput={(e) =>
                               (customStokMap = { ...customStokMap, [obat.id_obat]: e.target.value })}
                             onkeydown={(e) => {
@@ -1120,8 +1260,9 @@
                           />
                           <button
                             type="button"
+                            disabled={isRestocking}
                             onclick={() => handleTambahStok(obat, customVal)}
-                            class="min-h-[34px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0D4A8C] hover:bg-[#072448] text-white text-xs font-semibold whitespace-nowrap active:scale-95 transition-all"
+                            class="min-h-[34px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0D4A8C] hover:bg-[#072448] text-white text-xs font-semibold whitespace-nowrap active:scale-95 transition-all disabled:opacity-60"
                           >
                             <Plus class="w-3.5 h-3.5 shrink-0" />
                             <span>Tambah</span>
@@ -1130,8 +1271,9 @@
                           {#each [10, 50] as qty (qty)}
                             <button
                               type="button"
+                              disabled={isRestocking}
                               onclick={() => handleTambahStok(obat, qty)}
-                              class="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-sky-200/90 bg-sky-50/80 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white text-[11px] font-mono tabular-nums font-bold text-[#0D4A8C] active:scale-95 transition-all"
+                              class="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-sky-200/90 bg-sky-50/80 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white text-[11px] font-mono tabular-nums font-bold text-[#0D4A8C] active:scale-95 transition-all disabled:opacity-60"
                             >
                               +{qty}
                             </button>
@@ -1157,7 +1299,7 @@
 
           <!-- Footer Tabel Inventaris -->
           <div
-            class="px-5 sm:px-6 py-3.5 bg-slate-50/85 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-muted"
+            class="px-4 sm:px-6 py-3.5 bg-slate-50/85 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-muted"
           >
             <span>
               Menampilkan
@@ -1172,7 +1314,7 @@
     </div>
   </main>
 
-  <!-- MODAL: Tambah Item Obat Baru (Deep Azure Medical + Portal + Scroll Lock) -->
+  <!-- MODAL: Tambah Item Obat Baru (Deep Azure Medical + Portal + Scroll Lock + Anti-Autofill) -->
   {#if showAddObat}
     {@const addStokAman = Number(newObat.stok_tersedia) > Number(newObat.stok_minimum)}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -1181,7 +1323,7 @@
       onclick={(e) => {
         if (e.target === e.currentTarget) closeAddObatModal();
       }}
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overscroll-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {addModalVisible
+      class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 overscroll-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {addModalVisible
         ? 'bg-slate-900/50 opacity-100'
         : 'bg-slate-900/0 opacity-0 pointer-events-none'}"
     >
@@ -1189,26 +1331,26 @@
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-tambah-obat-title"
-        class="bg-white border border-slate-200/95 rounded-3xl max-w-lg w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {addModalVisible
+        class="bg-white border border-slate-200/95 rounded-t-3xl sm:rounded-3xl max-w-lg w-full max-h-[92dvh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {addModalVisible
           ? 'opacity-100 scale-100 translate-y-0'
-          : 'opacity-0 scale-95 translate-y-4'}"
+          : 'opacity-0 sm:scale-95 translate-y-6 sm:translate-y-4'}"
       >
         <div
-          class="shrink-0 px-6 py-4 bg-gradient-to-r from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white flex items-start justify-between gap-4"
+          class="shrink-0 px-5 py-4 sm:px-6 bg-gradient-to-r from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white flex items-start justify-between gap-3.5"
         >
-          <div class="flex items-start gap-3.5">
+          <div class="flex items-start gap-3 sm:gap-3.5 min-w-0">
             <div
-              class="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 text-white shadow-xs flex items-center justify-center shrink-0"
+              class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white/15 border border-white/25 text-white shadow-xs flex items-center justify-center shrink-0"
             >
               <PlusCircle class="w-5 h-5" />
             </div>
-            <div>
+            <div class="min-w-0">
               <span class="text-[11px] font-bold uppercase tracking-wider text-sky-200 block">
                 Inventaris Farmasi Puskesmas
               </span>
               <h2
                 id="modal-tambah-obat-title"
-                class="font-heading font-bold text-lg text-white leading-tight mt-0.5"
+                class="font-heading font-bold text-base sm:text-lg text-white leading-tight mt-0.5"
               >
                 Tambah Item Obat Baru
               </h2>
@@ -1222,7 +1364,7 @@
             type="button"
             onclick={closeAddObatModal}
             aria-label="Tutup dialog"
-            class="p-2 rounded-xl border border-white/15 bg-white/10 text-sky-100 hover:text-white hover:bg-white/20 active:scale-95 transition-all duration-150"
+            class="p-2 rounded-xl border border-white/15 bg-white/10 text-sky-100 hover:text-white hover:bg-white/20 active:scale-95 transition-all duration-150 shrink-0"
           >
             <X class="w-5 h-5" />
           </button>
@@ -1234,22 +1376,24 @@
           autocomplete="off"
           class="flex-1 min-h-0 flex flex-col overflow-hidden"
         >
-          <div class="flex-1 overflow-y-auto overscroll-contain p-6 space-y-4">
+          <div class="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
             <div class="space-y-1.5">
               <label for="obat-nama" class="block text-xs font-bold text-[#072448]">
                 Nama Obat & Dosis <span class="text-rose-600">*</span>
               </label>
               <input
                 id="obat-nama"
-                name="new_med_name"
-                bind:this={namaObatInputEl}
+                name="medipath_new_med_name"
                 type="text"
                 autocomplete="off"
+                readonly
+                onfocus={unlockAutofillGuard}
+                onclick={unlockAutofillGuard}
                 required
                 disabled={savingObat}
                 bind:value={newObat.nama_obat}
                 placeholder="Contoh: Amoxicillin 500 mg"
-                class="w-full rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-sm text-[#072448] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
+                class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#072448] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
               />
             </div>
 
@@ -1261,7 +1405,7 @@
                 id="obat-poli"
                 disabled={savingObat}
                 bind:value={newObat.poli}
-                class="w-full rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
+                class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
               >
                 <option value="">Semua Poli (Obat Umum)</option>
                 <option value="Poli Umum">Poli Umum</option>
@@ -1270,20 +1414,23 @@
               </select>
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div class="space-y-1.5">
                 <label for="obat-jenis" class="block text-xs font-bold text-[#072448]">
                   Jenis / Sediaan
                 </label>
                 <input
                   id="obat-jenis"
-                  name="new_med_type"
+                  name="medipath_new_med_type"
                   type="text"
                   autocomplete="off"
+                  readonly
+                  onfocus={unlockAutofillGuard}
+                  onclick={unlockAutofillGuard}
                   disabled={savingObat}
                   bind:value={newObat.jenis_obat}
                   placeholder="Tablet, Kapsul, Sirup..."
-                  class="w-full rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
+                  class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
                 />
               </div>
               <div class="space-y-1.5">
@@ -1292,13 +1439,16 @@
                 </label>
                 <input
                   id="obat-satuan"
-                  name="new_med_unit"
+                  name="medipath_new_med_unit"
                   type="text"
                   autocomplete="off"
+                  readonly
+                  onfocus={unlockAutofillGuard}
+                  onclick={unlockAutofillGuard}
                   disabled={savingObat}
                   bind:value={newObat.satuan}
                   placeholder="Tablet, Botol, Tube..."
-                  class="w-full rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
+                  class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
                 />
               </div>
             </div>
@@ -1315,7 +1465,7 @@
                   required
                   disabled={savingObat}
                   bind:value={newObat.stok_tersedia}
-                  class="w-full rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 font-mono tabular-nums text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
+                  class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 font-mono tabular-nums text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
                 />
               </div>
               <div class="space-y-1.5">
@@ -1329,14 +1479,14 @@
                   required
                   disabled={savingObat}
                   bind:value={newObat.stok_minimum}
-                  class="w-full rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 font-mono tabular-nums text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
+                  class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 font-mono tabular-nums text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
                 />
               </div>
             </div>
 
             <!-- Pratinjau Status Stok Awal -->
             <div
-              class="p-3.5 rounded-2xl border flex items-center justify-between gap-2 text-xs {addStokAman
+              class="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs {addStokAman
                 ? 'bg-sky-50/85 border-sky-200 text-[#0D4A8C]'
                 : 'bg-rose-50/85 border-rose-200 text-rose-800'}"
             >
@@ -1356,20 +1506,20 @@
           </div>
 
           <div
-            class="shrink-0 px-6 py-4 bg-slate-50/90 border-t border-slate-200/80 flex items-center justify-end gap-2.5"
+            class="shrink-0 px-4 py-3.5 sm:px-6 sm:py-4 bg-slate-50/90 border-t border-slate-200/80 grid grid-cols-[auto_1fr] sm:flex sm:items-center sm:justify-end gap-2.5"
           >
             <button
               type="button"
               onclick={closeAddObatModal}
               disabled={savingObat}
-              class="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100/80 text-xs sm:text-sm font-semibold text-slate-700 transition-colors disabled:opacity-60"
+              class="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100/80 text-xs sm:text-sm font-semibold text-slate-700 transition-colors disabled:opacity-60"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={savingObat}
-              class="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 disabled:opacity-60"
+              class="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 disabled:opacity-60"
             >
               {#if savingObat}
                 <Loader2 class="w-4 h-4 animate-spin" />
@@ -1394,7 +1544,7 @@
       onclick={(e) => {
         if (e.target === e.currentTarget) closeEditObatModal();
       }}
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overscroll-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {editModalVisible
+      class="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 overscroll-none transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {editModalVisible
         ? 'bg-slate-900/50 opacity-100'
         : 'bg-slate-900/0 opacity-0 pointer-events-none'}"
     >
@@ -1402,12 +1552,12 @@
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-edit-obat-title"
-        class="bg-white border border-slate-200/95 rounded-3xl max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {editModalVisible
+        class="bg-white border border-slate-200/95 rounded-t-3xl sm:rounded-3xl max-w-md w-full max-h-[92dvh] sm:max-h-[90vh] flex flex-col shadow-2xl overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] {editModalVisible
           ? 'opacity-100 scale-100 translate-y-0'
-          : 'opacity-0 scale-95 translate-y-4'}"
+          : 'opacity-0 sm:scale-95 translate-y-6 sm:translate-y-4'}"
       >
         <div
-          class="shrink-0 px-6 py-4 bg-gradient-to-r from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white flex items-start justify-between gap-3"
+          class="shrink-0 px-5 py-4 sm:px-6 bg-gradient-to-r from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white flex items-start justify-between gap-3"
         >
           <div class="flex items-start gap-3 min-w-0">
             <div
@@ -1443,7 +1593,7 @@
           onsubmit={handleSaveEditObat}
           class="flex-1 min-h-0 flex flex-col overflow-hidden"
         >
-          <div class="flex-1 overflow-y-auto overscroll-contain p-6 space-y-4">
+          <div class="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
             <div class="grid grid-cols-2 gap-3">
               <div class="space-y-1.5">
                 <label for="edit-stok" class="block text-xs font-bold text-[#072448]">
@@ -1451,13 +1601,12 @@
                 </label>
                 <input
                   id="edit-stok"
-                  bind:this={editStokInputEl}
                   type="number"
                   min="0"
                   required
                   disabled={updatingObat}
                   bind:value={editingObat.stok_tersedia}
-                  class="w-full rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 font-mono tabular-nums text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
+                  class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 font-mono tabular-nums text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
                 />
               </div>
               <div class="space-y-1.5">
@@ -1471,13 +1620,13 @@
                   required
                   disabled={updatingObat}
                   bind:value={editingObat.stok_minimum}
-                  class="w-full rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 font-mono tabular-nums text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
+                  class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 font-mono tabular-nums text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
                 />
               </div>
             </div>
 
             <div
-              class="p-3.5 rounded-2xl border flex items-center justify-between gap-2 text-xs {editStokAman
+              class="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs {editStokAman
                 ? 'bg-emerald-50/85 border-emerald-200 text-emerald-800'
                 : 'bg-rose-50/85 border-rose-200 text-rose-800'}"
             >
@@ -1489,20 +1638,20 @@
           </div>
 
           <div
-            class="shrink-0 px-6 py-4 bg-slate-50/90 border-t border-slate-200/80 flex items-center justify-end gap-2.5"
+            class="shrink-0 px-4 py-3.5 sm:px-6 sm:py-4 bg-slate-50/90 border-t border-slate-200/80 grid grid-cols-[auto_1fr] sm:flex sm:items-center sm:justify-end gap-2.5"
           >
             <button
               type="button"
               onclick={closeEditObatModal}
               disabled={updatingObat}
-              class="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100/80 text-xs sm:text-sm font-semibold text-slate-700 transition-colors"
+              class="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100/80 text-xs sm:text-sm font-semibold text-slate-700 transition-colors"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={updatingObat}
-              class="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] text-white text-xs sm:text-sm font-semibold shadow-sm transition-all duration-200"
+              class="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] text-white text-xs sm:text-sm font-semibold shadow-sm transition-all duration-200"
             >
               {#if updatingObat}
                 <Loader2 class="w-4 h-4 animate-spin" />

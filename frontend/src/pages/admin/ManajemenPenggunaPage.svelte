@@ -62,20 +62,19 @@
   let searchQuery = $state('');
   let logRefreshKey = $state(0);
 
-  // State Modal Tambah Akun Petugas Baru
+  // State Modal Tambah Akun Petugas Baru (kosong secara default)
   let showAddModal = $state(false);
   let addModalVisible = $state(false);
   let submitting = $state(false);
   let createLock = false;
   let showPassword = $state(false);
-  let namaInputEl = $state(null);
   let form = $state({
-    role: 'dokter',
+    role: '',
     nama_lengkap: '',
     username: '',
     email: '',
     password: '',
-    poli: 'Poli Umum',
+    poli: '',
     nomor_str: '',
     nomor_sika: '',
     nip: '',
@@ -100,7 +99,6 @@
 
   let loadSeq = 0;
   let addModalTimer = null;
-  let addFocusTimer = null;
   let roleModalTimer = null;
   let syncedBadgeTimer = null;
   let tablePulseTimer = null;
@@ -109,10 +107,6 @@
     if (addModalTimer) {
       clearTimeout(addModalTimer);
       addModalTimer = null;
-    }
-    if (addFocusTimer) {
-      clearTimeout(addFocusTimer);
-      addFocusTimer = null;
     }
   }
 
@@ -125,17 +119,23 @@
 
   function resetForm() {
     form = {
-      role: 'dokter',
+      role: '',
       nama_lengkap: '',
       username: '',
       email: '',
       password: '',
-      poli: 'Poli Umum',
+      poli: '',
       nomor_str: '',
       nomor_sika: '',
       nip: '',
     };
     showPassword = false;
+  }
+
+  function unlockAutofillGuard(e) {
+    if (e.currentTarget?.hasAttribute('readonly')) {
+      e.currentTarget.removeAttribute('readonly');
+    }
   }
 
   function openAddModal() {
@@ -145,10 +145,6 @@
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         addModalVisible = true;
-        addFocusTimer = setTimeout(() => {
-          addFocusTimer = null;
-          namaInputEl?.focus({ preventScroll: true });
-        }, 160);
       });
     });
   }
@@ -296,7 +292,6 @@
 
   const safeUsers = $derived(Array.isArray(users) ? users : []);
 
-  // Pra-indeks atribut dan teks pencarian sekali saat daftar pengguna berubah
   const indexedUsers = $derived(
     safeUsers.map((u) => {
       const roleLower = (u.role || '').toLowerCase();
@@ -440,13 +435,21 @@
     };
   }
 
-  const activeAddRoleOption = $derived(getRoleOption(form.role) || ROLE_OPTIONS[0]);
-  const ActiveAddRoleIcon = $derived(activeAddRoleOption.icon);
+  const activeAddRoleOption = $derived(form.role ? getRoleOption(form.role) : null);
+  const ActiveAddRoleIcon = $derived(activeAddRoleOption?.icon || UserCog);
 
   async function handleCreateStaff(e) {
     e.preventDefault();
     if (createLock || submitting) return;
 
+    if (!form.role) {
+      toast.error('Silakan pilih role petugas terlebih dahulu.');
+      return;
+    }
+    if (form.role === 'dokter' && !form.poli) {
+      toast.error('Silakan pilih poliklinik tugas dokter terlebih dahulu.');
+      return;
+    }
     if (!form.nama_lengkap.trim() || !form.username.trim() || !form.email.trim()) {
       toast.error('Nama lengkap, username, dan email wajib diisi.');
       return;
@@ -547,7 +550,7 @@
 
 <div class="min-h-screen bg-clinical-grid flex flex-col">
   <div
-    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-24 gap-6 lg:gap-8"
+    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 gap-6 lg:gap-8"
   >
     <main id="konten-utama" tabindex="-1" class="flex-1 min-w-0 space-y-5 sm:space-y-6">
       <!-- Header Halaman Manajemen Pengguna -->
@@ -725,6 +728,8 @@
           />
           <input
             type="search"
+            name="search_pengguna_sistem"
+            autocomplete="off"
             bind:value={searchQuery}
             placeholder="Cari nama, username, email, NIK, NIP..."
             class="w-full min-h-[42px] pl-10 pr-8 py-2 rounded-xl border border-slate-200/95 bg-white text-base sm:text-sm text-[#072448] placeholder:text-slate-400 shadow-2xs transition-all duration-150 focus:border-[#0277BD] focus:outline-none focus:ring-2 focus:ring-[#0277BD]/20"
@@ -742,7 +747,7 @@
         </div>
       </div>
 
-      <!-- Tabel Daftar Pengguna Modern -->
+      <!-- Kontainer Daftar Pengguna -->
       <section
         aria-label="Daftar Akun Pengguna"
         class="bg-white border border-slate-200/90 rounded-2xl shadow-card overflow-hidden transition-all duration-200 {refreshing
@@ -751,7 +756,154 @@
             ? 'ring-2 ring-emerald-300/70'
             : 'opacity-100'}"
       >
-        <div class="overflow-x-auto">
+        <!-- TAMPILAN KARTU MOBILE (< md) -->
+        <div class="md:hidden divide-y divide-slate-200/80">
+          {#if loading && safeUsers.length === 0}
+            {#each [1, 2, 3] as n (n)}
+              <div class="p-4 space-y-3 animate-pulse">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-slate-200"></div>
+                    <div class="space-y-1.5">
+                      <div class="h-4 w-32 bg-slate-200 rounded"></div>
+                      <div class="h-3 w-24 bg-slate-100 rounded"></div>
+                    </div>
+                  </div>
+                  <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+                </div>
+                <div class="h-12 bg-slate-100 rounded-xl"></div>
+              </div>
+            {/each}
+          {:else if filteredUsers.length === 0}
+            <div class="p-5">
+              <EmptyState
+                title="Tidak ada akun ditemukan"
+                desc="Ubah filter kategori atau kata kunci pencarian untuk melihat daftar akun."
+              />
+            </div>
+          {:else}
+            {#each filteredUsers as item (item.raw.id_pengguna)}
+              {@const user = item.raw}
+              {@const roleMeta = getRoleMeta(user.role)}
+              {@const RoleIcon = roleMeta.icon}
+              {@const isVerified = item.verified}
+              {@const isPasien = item.isPasien}
+              <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
+                <!-- Baris 1: Avatar, Nama, Identitas & Status -->
+                <div class="flex items-start justify-between gap-2.5">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <div
+                      class="w-9 h-9 rounded-xl border font-heading font-bold text-xs flex items-center justify-center shrink-0 {roleMeta.avatarClass}"
+                    >
+                      {initialsOf(user.nama_lengkap)}
+                    </div>
+                    <div class="min-w-0">
+                      <p class="font-semibold text-sm text-ink leading-snug break-words">
+                        {user.nama_lengkap || '—'}
+                      </p>
+                      <p class="text-[11px] text-muted font-mono truncate">
+                        {#if isPasien}
+                          NIK: {user.nik || '—'}
+                        {:else}
+                          {user.nip ? `NIP: ${user.nip}` : 'Petugas Puskesmas'}
+                        {/if}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="shrink-0">
+                    {#if isVerified}
+                      <span
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold"
+                      >
+                        <BadgeCheck class="w-3 h-3" />
+                        <span>Terverifikasi</span>
+                      </span>
+                    {:else}
+                      <span
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold"
+                      >
+                        <ShieldAlert class="w-3 h-3" />
+                        <span>Menunggu</span>
+                      </span>
+                    {/if}
+                  </div>
+                </div>
+
+                <!-- Baris 2: Username, Email & Lencana Role -->
+                <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-1 text-xs">
+                    <span class="font-mono font-semibold text-[#0D4A8C]">
+                      @{user.username || '—'}
+                    </span>
+                    <span class="text-slate-600 break-all">{user.email || '—'}</span>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span
+                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold {roleMeta.badgeClass}"
+                    >
+                      <RoleIcon class="w-3 h-3" />
+                      <span>{roleMeta.label}</span>
+                    </span>
+                    {#if user.poli}
+                      <span
+                        class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 text-[11px] font-medium"
+                      >
+                        {user.poli}
+                      </span>
+                    {/if}
+                    {#if user.nomor_str}
+                      <span
+                        class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-mono text-[10px]"
+                      >
+                        {user.nomor_str}
+                      </span>
+                    {/if}
+                    {#if user.nomor_sika}
+                      <span
+                        class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-mono text-[10px]"
+                      >
+                        {user.nomor_sika}
+                      </span>
+                    {/if}
+                  </div>
+                </div>
+
+                <!-- Baris 3: Tindakan -->
+                {#if isPasien && !isVerified}
+                  {@const isVerifyingThis = verifyingUserId === user.id_pengguna}
+                  <button
+                    type="button"
+                    disabled={verifyingUserId !== null}
+                    onclick={() => handleVerifyPasien(user)}
+                    class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-60 disabled:cursor-wait"
+                  >
+                    {#if isVerifyingThis}
+                      <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                      <span>Memverifikasi...</span>
+                    {:else}
+                      <CheckCircle2 class="w-3.5 h-3.5" />
+                      <span>Verifikasi Akun Pasien</span>
+                    {/if}
+                  </button>
+                {:else if !isPasien}
+                  <button
+                    type="button"
+                    onclick={() => openRoleModal(user)}
+                    class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold shadow-2xs transition-all duration-150"
+                  >
+                    <UserCog class="w-3.5 h-3.5" />
+                    <span>Atur Role Petugas</span>
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          {/if}
+        </div>
+
+        <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+        <div class="hidden md:block overflow-x-auto">
           <table use:stackTable class="w-full text-left text-sm">
             <thead
               class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-muted border-b border-slate-200"
@@ -935,7 +1087,7 @@
   </div>
 </div>
 
-<!-- MODAL: Tambah Akun Petugas Baru (Portal + Scroll Lock + Anti-Autofill) -->
+<!-- MODAL: Tambah Akun Petugas Baru (Portal + Scroll Lock + Anti-Autofill + Role Kosong Awal) -->
 {#if showAddModal}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
@@ -1012,7 +1164,16 @@
                   type="button"
                   aria-pressed={selected}
                   disabled={submitting}
-                  onclick={() => (form.role = opt.value)}
+                  onclick={() => {
+                    form.role = opt.value;
+                    if (opt.value !== 'dokter') {
+                      form.poli = '';
+                      form.nomor_str = '';
+                    }
+                    if (opt.value !== 'apoteker') {
+                      form.nomor_sika = '';
+                    }
+                  }}
                   class="text-left p-3 sm:p-3.5 rounded-2xl border transition-all duration-150 flex items-center sm:block justify-between gap-3 disabled:opacity-70 {selected
                     ? opt.activeCard
                     : 'border-slate-200/90 bg-white hover:border-sky-300 hover:bg-sky-50/35'}"
@@ -1065,10 +1226,12 @@
               </label>
               <input
                 id="petugas-nama"
-                name="new_staff_fullname"
-                bind:this={namaInputEl}
+                name="medipath_staff_fullname"
                 type="text"
                 autocomplete="off"
+                readonly
+                onfocus={unlockAutofillGuard}
+                onclick={unlockAutofillGuard}
                 required
                 disabled={submitting}
                 bind:value={form.nama_lengkap}
@@ -1084,9 +1247,12 @@
                 </label>
                 <input
                   id="petugas-username"
-                  name="new_staff_username"
+                  name="medipath_staff_username"
                   type="text"
                   autocomplete="off"
+                  readonly
+                  onfocus={unlockAutofillGuard}
+                  onclick={unlockAutofillGuard}
                   required
                   disabled={submitting}
                   bind:value={form.username}
@@ -1101,9 +1267,12 @@
                 </label>
                 <input
                   id="petugas-email"
-                  name="new_staff_email"
+                  name="medipath_staff_email"
                   type="email"
                   autocomplete="off"
+                  readonly
+                  onfocus={unlockAutofillGuard}
+                  onclick={unlockAutofillGuard}
                   required
                   disabled={submitting}
                   bind:value={form.email}
@@ -1120,9 +1289,12 @@
               <div class="relative">
                 <input
                   id="petugas-password"
-                  name="new_staff_password"
+                  name="medipath_staff_secret"
                   type={showPassword ? 'text' : 'password'}
                   autocomplete="new-password"
+                  readonly
+                  onfocus={unlockAutofillGuard}
+                  onclick={unlockAutofillGuard}
                   required
                   minlength="6"
                   disabled={submitting}
@@ -1152,6 +1324,12 @@
               3. Data Kepegawaian & Unit Tugas
             </span>
 
+            {#if !form.role}
+              <p class="text-xs text-slate-500 bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5">
+                Pilih role petugas pada bagian 1 untuk menentukan unit tugas dan atribut profesi.
+              </p>
+            {/if}
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {#if form.role === 'dokter'}
                 <div class="space-y-1.5">
@@ -1164,6 +1342,7 @@
                     bind:value={form.poli}
                     class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
                   >
+                    <option value="" disabled>Pilih poliklinik tugas...</option>
                     {#each POLI_OPTIONS as poli (poli)}
                       <option value={poli}>{poli}</option>
                     {/each}
@@ -1176,7 +1355,7 @@
                   </label>
                   <input
                     id="petugas-str"
-                    name="new_staff_str"
+                    name="medipath_staff_str"
                     type="text"
                     autocomplete="off"
                     disabled={submitting}
@@ -1192,7 +1371,7 @@
                   </label>
                   <input
                     id="petugas-sika"
-                    name="new_staff_sika"
+                    name="medipath_staff_sika"
                     type="text"
                     autocomplete="off"
                     disabled={submitting}
@@ -1209,7 +1388,7 @@
                 </label>
                 <input
                   id="petugas-nip"
-                  name="new_staff_nip"
+                  name="medipath_staff_nip"
                   type="text"
                   autocomplete="off"
                   disabled={submitting}
@@ -1223,7 +1402,9 @@
 
           <!-- Ringkasan Akun Baru -->
           <div
-            class="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs {activeAddRoleOption.previewBox}"
+            class="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs {activeAddRoleOption
+              ? activeAddRoleOption.previewBox
+              : 'bg-slate-50 border-slate-200/90 text-slate-600'}"
           >
             <div class="flex items-center gap-2 min-w-0">
               <ActiveAddRoleIcon class="w-4 h-4 shrink-0" />
@@ -1231,9 +1412,13 @@
                 {form.nama_lengkap.trim() || 'Nama petugas baru'}
               </span>
               <ArrowRight class="w-3.5 h-3.5 shrink-0 opacity-70" />
-              <span class="font-bold">
-                {activeAddRoleOption.label}{form.role === 'dokter' ? ` (${form.poli})` : ''}
-              </span>
+              {#if activeAddRoleOption}
+                <span class="font-bold">
+                  {activeAddRoleOption.label}{form.role === 'dokter' && form.poli ? ` (${form.poli})` : ''}
+                </span>
+              {:else}
+                <span class="font-semibold text-amber-700">Role belum dipilih</span>
+              {/if}
             </div>
             <span class="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
               <Sparkles class="w-3 h-3" />
@@ -1259,7 +1444,9 @@
             type="submit"
             disabled={submitting}
             aria-busy={submitting}
-            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-60 {activeAddRoleOption.submitBtn}"
+            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-60 {activeAddRoleOption
+              ? activeAddRoleOption.submitBtn
+              : 'bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7]'}"
           >
             {#if submitting}
               <Loader2 class="w-4 h-4 animate-spin" />

@@ -1,3 +1,4 @@
+<!-- frontend/src/pages/dokter/WorkspaceDokter.svelte -->
 <script>
   import StatCard from '../../components/StatCard.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
@@ -147,7 +148,7 @@
       if (window.innerWidth >= 1024) {
         scrollBoxTo(pane, 0);
       } else if (animate) {
-        scrollToEl(pane, { offset: -80 });
+        scrollToEl(pane, { offset: -76 });
       }
     };
 
@@ -188,7 +189,7 @@
 
       scrollBoxTo(container, targetScrollTop);
     } else {
-      scrollToEl(target, { offset: -80 });
+      scrollToEl(target, { offset: -124 });
     }
   }
 
@@ -266,7 +267,7 @@
   // TAHAP 1 (MOD-03): Simpan Catatan Pemeriksaan & Rekam Medis
   async function handleSimpanRekamMedis(e) {
     e.preventDefault();
-    if (!selectedPasien) return;
+    if (!selectedPasien || savingRm) return;
     rmFeedback = '';
 
     if (!pemeriksaan.hasil_pemeriksaan.trim() || !pemeriksaan.diagnosis.trim()) {
@@ -369,7 +370,7 @@
 
   async function handleKirimResepDigital(e) {
     e.preventDefault();
-    if (!selectedPasien) return;
+    if (!selectedPasien || sendingResep) return;
     stokAlert = null;
     resepFeedback = '';
 
@@ -483,27 +484,28 @@
   }
 </script>
 
-<div class="min-h-screen lg:min-h-0 lg:h-[calc(100dvh-var(--topbar-h))] lg:overflow-hidden bg-clinical-grid flex flex-col">
-
-  <main id="konten-utama" tabindex="-1"
-    class="flex-1 lg:min-h-0 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-4 lg:pb-5 flex flex-col gap-4"
+<div class="min-h-screen lg:min-h-0 lg:h-[calc(100dvh-var(--topbar-h,4rem))] lg:overflow-hidden bg-clinical-grid flex flex-col">
+  <main
+    id="konten-utama"
+    tabindex="-1"
+    class="flex-1 lg:min-h-0 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-5 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-5 flex flex-col gap-4"
   >
     <!-- Header Atas Workspace Dokter -->
     <div
       class="shrink-0 bg-white/95 border border-slate-200/90 rounded-2xl px-4 sm:px-5 py-3.5 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-3"
     >
-      <div>
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-tealMed">
-            <Activity class="w-3.5 h-3.5 animate-pulse" />
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <span class="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-tealMed">
+            <Activity class="w-3.5 h-3.5 animate-pulse shrink-0" />
             <span>Ruang Pemeriksaan • {user?.poli || 'Poli Umum'}</span>
           </span>
-          <span class="inline-flex items-center gap-2 px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-semibold text-muted">
+          <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-semibold text-muted">
             <span class="live-dot shrink-0"></span>
             <span>Tersinkron tiap 3 detik</span>
           </span>
         </div>
-        <h1 class="font-heading text-lg sm:text-xl font-bold text-ink mt-0.5">
+        <h1 class="font-heading text-lg sm:text-xl font-bold text-ink mt-1">
           Workspace Pemeriksaan & Resep Digital
         </h1>
       </div>
@@ -512,16 +514,18 @@
         type="button"
         onclick={() => loadWorkspaceData(true, false)}
         disabled={loading}
-        class="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-tealMed/50 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] shadow-2xs self-start sm:self-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        aria-busy={loading}
+        class="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-tealMed/50 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] shadow-2xs shrink-0 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-70"
       >
-        <RefreshCw class="w-4 h-4 text-tealMed {loading ? 'animate-spin' : ''}" />
+        <RefreshCw class="w-4 h-4 text-tealMed shrink-0 {loading ? 'animate-spin' : ''}" />
         <span>Perbarui Antrean Poli</span>
       </button>
     </div>
 
     {#if apiError}
       <div
-        class="shrink-0 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center gap-2.5"
+        role="alert"
+        class="shrink-0 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm flex items-center gap-2.5"
       >
         <AlertCircle class="w-4 h-4 text-rose-600 shrink-0" />
         <span>{apiError}</span>
@@ -529,16 +533,16 @@
     {/if}
 
     {#if loading && safeAntreanPoli.length === 0}
-      <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5">
         <div
-          class="lg:col-span-4 bg-white border border-slate-200/90 rounded-3xl p-6 space-y-3 animate-pulse"
+          class="lg:col-span-4 bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 space-y-3 animate-pulse"
         >
           <div class="h-5 w-40 bg-slate-200 rounded-lg"></div>
           <div class="h-20 bg-slate-100 rounded-2xl"></div>
           <div class="h-20 bg-slate-100 rounded-2xl"></div>
         </div>
         <div
-          class="lg:col-span-8 bg-white border border-slate-200/90 rounded-3xl p-6 space-y-4 animate-pulse"
+          class="lg:col-span-8 bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 space-y-4 animate-pulse"
         >
           <div class="h-28 bg-slate-200 rounded-2xl"></div>
           <div class="h-44 bg-slate-100 rounded-2xl"></div>
@@ -546,14 +550,14 @@
         </div>
       </div>
     {:else}
-      <div class="flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        <!-- SIDEBAR KIRI: Area Scroll Terpisah -->
+      <div class="flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch">
+        <!-- SIDEBAR KIRI: Daftar Antrean & Navigasi Desktop -->
         <aside
           aria-label="Daftar Antrean & Navigasi Pemeriksaan"
-          class="lg:col-span-4 lg:h-full lg:overflow-y-auto lg:pr-1.5 scroll-smooth space-y-4 pb-2 lg:pb-6"
+          class="lg:col-span-4 lg:h-full lg:overflow-y-auto lg:pr-1.5 scroll-smooth space-y-4 lg:pb-10"
         >
           <!-- Kartu Ringkasan Status Antrean Poli -->
-          <div class="bg-white border border-slate-200/90 rounded-3xl p-3 shadow-card grid grid-cols-3 gap-2">
+          <div class="bg-white border border-slate-200/90 rounded-3xl p-3 shadow-card grid grid-cols-1 min-[340px]:grid-cols-3 gap-2">
             <div class="transition-transform duration-200 hover:-translate-y-0.5">
               <StatCard
                 compact
@@ -577,10 +581,12 @@
 
           <!-- Daftar Pasien Menunggu / Diperiksa -->
           <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
-            <div class="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between bg-slate-50/60">
-              <div class="flex items-center gap-2">
-                <Stethoscope class="w-4 h-4 text-tealMed" />
-                <h2 class="font-heading font-bold text-sm sm:text-base text-ink">Menunggu / Diperiksa</h2>
+            <div class="px-4 sm:px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between bg-slate-50/60">
+              <div class="flex items-center gap-2 min-w-0">
+                <Stethoscope class="w-4 h-4 text-tealMed shrink-0" />
+                <h2 class="font-heading font-bold text-sm sm:text-base text-ink truncate">
+                  Menunggu / Diperiksa
+                </h2>
               </div>
               <span
                 class="px-2.5 py-0.5 rounded-full bg-tealMed-light border border-teal-200 text-tealMed font-mono text-xs font-bold shrink-0"
@@ -599,11 +605,12 @@
                 />
               </div>
             {:else}
-              <div class="p-2.5 space-y-2">
+              <div class="p-2.5 space-y-2 max-h-[20rem] overflow-y-auto overscroll-contain lg:max-h-none lg:overflow-visible">
                 {#each antreanAktif as pasien (pasien.id_pendaftaran)}
                   {@const isSelected = selectedPasien?.id_pendaftaran === pasien.id_pendaftaran}
                   <button
                     type="button"
+                    aria-pressed={isSelected}
                     onclick={() => selectPatient(pasien)}
                     class="group w-full text-left p-3.5 rounded-2xl border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.985] {isSelected
                       ? 'bg-tealMed-light/90 border-tealMed shadow-xs ring-2 ring-tealMed/15'
@@ -626,7 +633,7 @@
                     <p class="font-heading font-bold text-sm text-ink leading-snug break-words">
                       {pasien.nama_lengkap}
                     </p>
-                    <p class="text-xs text-slate-600 line-clamp-2 mt-1 leading-relaxed">
+                    <p class="text-xs text-slate-600 line-clamp-2 mt-1 leading-relaxed break-words">
                       {pasien.keluhan_awal}
                     </p>
                   </button>
@@ -639,11 +646,11 @@
           {#if antreanSelesai.length > 0}
             <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
               <div
-                class="px-5 py-3 border-b border-slate-200/80 flex items-center justify-between bg-emerald-50/50"
+                class="px-4 sm:px-5 py-3 border-b border-slate-200/80 flex items-center justify-between bg-emerald-50/50"
               >
-                <div class="flex items-center gap-2">
-                  <CheckCircle2 class="w-3.5 h-3.5 text-emeraldMed" />
-                  <h2 class="font-heading font-bold text-xs uppercase tracking-wider text-emerald-900">
+                <div class="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 class="w-3.5 h-3.5 text-emeraldMed shrink-0" />
+                  <h2 class="font-heading font-bold text-xs uppercase tracking-wider text-emerald-900 truncate">
                     Selesai Diperiksa
                   </h2>
                 </div>
@@ -654,12 +661,13 @@
                 </span>
               </div>
 
-              <div class="p-2.5 space-y-1.5">
+              <div class="p-2.5 space-y-1.5 max-h-[15rem] overflow-y-auto overscroll-contain lg:max-h-none lg:overflow-visible">
                 {#each antreanSelesai as pasien (pasien.id_pendaftaran)}
                   {@const isSelected = selectedPasien?.id_pendaftaran === pasien.id_pendaftaran}
                   {@const pasienSemuaLuar = pasienSelesaiSemuaLuar(pasien)}
                   <button
                     type="button"
+                    aria-pressed={isSelected}
                     onclick={() => selectPatient(pasien)}
                     class="w-full text-left p-3 rounded-2xl border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.985] {isSelected
                       ? 'bg-emerald-50/90 border-emeraldMed shadow-2xs ring-2 ring-emerald-500/15'
@@ -689,9 +697,9 @@
             </div>
           {/if}
 
-          <!-- Navigasi Cepat Tahap Pemeriksaan -->
+          <!-- Navigasi Cepat Tahap Pemeriksaan (Khusus Desktop Sidebar) -->
           {#if selectedPasien}
-            <div class="bg-white border border-slate-200/90 rounded-3xl p-4 shadow-card space-y-2">
+            <div class="hidden lg:block bg-white border border-slate-200/90 rounded-3xl p-4 shadow-card space-y-2">
               <p class="px-1 text-[11px] font-bold uppercase tracking-wider text-muted">
                 Navigasi Panel Pemeriksaan
               </p>
@@ -760,11 +768,11 @@
           {/if}
         </aside>
 
-        <!-- PANEL KANAN: Area Scroll Terpisah -->
+        <!-- PANEL KANAN: Formulir Pemeriksaan Medis & Resep Digital -->
         <section
           bind:this={rightPaneEl}
           aria-label="Formulir Pemeriksaan Medis & Resep Digital"
-          class="relative lg:col-span-8 lg:h-full lg:overflow-y-auto lg:pr-1.5 scroll-smooth space-y-5 pb-10 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] {patientSwitching
+          class="relative lg:col-span-8 lg:h-full lg:overflow-y-auto lg:pr-1.5 scroll-smooth space-y-4 sm:space-y-5 lg:pb-12 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] {patientSwitching
             ? 'opacity-65 translate-y-1.5 scale-[0.995]'
             : 'opacity-100 translate-y-0 scale-100'}"
         >
@@ -773,17 +781,47 @@
               <div class="flex-1 flex">
                 <EmptyState
                   title="Belum ada pasien dipilih"
-                  desc="Pilih pasien dari daftar antrean poliklinik di sebelah kiri untuk mulai mencatat pemeriksaan medis dan menyusun resep digital."
+                  desc="Pilih pasien dari daftar antrean poliklinik untuk mulai mencatat pemeriksaan medis dan menyusun resep digital."
                   icon={Stethoscope}
                 />
               </div>
             </div>
           {:else}
+            <!-- Bilah Lompat Cepat Sticky (Khusus Mobile / Tablet < lg) -->
+            <nav
+              aria-label="Lompat ke bagian pemeriksaan"
+              class="lg:hidden sticky top-2 z-20 grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-card"
+            >
+              <button
+                type="button"
+                onclick={() => scrollToSection(tahap1El)}
+                class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl bg-tealMed-light/80 hover:bg-tealMed-light text-tealMed text-[11px] font-bold transition-colors active:scale-[0.98]"
+              >
+                <FileText class="w-3.5 h-3.5 shrink-0" />
+                <span class="truncate">1. Medis{savedRekamMedisId ? ' ✓' : ''}</span>
+              </button>
+              <button
+                type="button"
+                onclick={() => scrollToSection(tahap2El)}
+                class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100/80 text-sky-700 text-[11px] font-bold transition-colors active:scale-[0.98]"
+              >
+                <Pill class="w-3.5 h-3.5 shrink-0" />
+                <span class="truncate">2. Resep{sudahKirimResep ? ' ✓' : ''}</span>
+              </button>
+              <button
+                type="button"
+                onclick={() => scrollToSection(riwayatEl)}
+                class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100/80 text-amber-800 text-[11px] font-bold transition-colors active:scale-[0.98]"
+              >
+                <History class="w-3.5 h-3.5 shrink-0" />
+                <span class="truncate">3. Riwayat ({riwayatKlinis.length})</span>
+              </button>
+            </nav>
+
             <!-- Header Identitas Pasien dengan Efek Denyut Jantung (ECG Waveform) -->
             <div
-              class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0c3c68] via-[#1363df] to-[#0a3258] text-white p-5 sm:p-6 shadow-card border border-sky-400/20"
+              class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0c3c68] via-[#1363df] to-[#0a3258] text-white p-4 sm:p-6 shadow-card border border-sky-400/20"
             >
-              <!-- Cahaya halus & gelombang ECG denyut jantung seperti pada halaman pasien -->
               <div
                 aria-hidden="true"
                 class="pointer-events-none absolute -right-12 -top-12 w-48 h-48 rounded-full bg-sky-300/15 blur-2xl"
@@ -813,27 +851,27 @@
                 </defs>
               </svg>
 
-              <div class="relative z-10 flex flex-col gap-4">
+              <div class="relative z-10 flex flex-col gap-3.5 sm:gap-4">
                 <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div class="flex items-start gap-3.5 min-w-0">
+                  <div class="flex items-start gap-3 sm:gap-3.5 min-w-0">
                     <div
-                      class="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0 shadow-xs"
+                      class="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0 shadow-xs"
                     >
-                      <User class="w-6 h-6 text-sky-100" />
+                      <User class="w-5 h-5 sm:w-6 sm:h-6 text-sky-100" />
                     </div>
-                    <div class="min-w-0">
-                      <div class="flex flex-wrap items-center gap-2">
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         <span
                           class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/15 border border-white/25 font-mono text-xs font-extrabold tracking-wide text-amber-300 shrink-0 whitespace-nowrap"
                         >
                           <Activity class="w-3.5 h-3.5 text-amber-300 animate-pulse" />
                           <span>{selectedPasien.no_antrean}</span>
                         </span>
-                        <span class="text-[11px] font-mono text-sky-100/90 bg-black/15 px-2 py-0.5 rounded-md">
+                        <span class="text-[11px] font-mono text-sky-100/90 bg-black/15 px-2 py-0.5 rounded-md break-all">
                           NIK: {selectedPasien.nik || '-'}
                         </span>
                       </div>
-                      <h2 class="font-heading text-lg sm:text-xl font-bold text-white mt-1.5 leading-snug break-words">
+                      <h2 class="font-heading text-base sm:text-xl font-bold text-white mt-1.5 leading-snug break-words">
                         {selectedPasien.nama_lengkap}
                       </h2>
                     </div>
@@ -846,9 +884,9 @@
 
                 <!-- Kotak Keluhan Awal Pasien -->
                 <div
-                  class="rounded-2xl bg-white/12 border border-white/20 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  class="rounded-2xl bg-white/12 border border-white/20 px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2"
                 >
-                  <p class="text-xs text-sky-50 leading-relaxed">
+                  <p class="text-xs text-sky-50 leading-relaxed break-words">
                     <span class="font-semibold text-sky-200">Keluhan Awal:</span>
                     <strong class="text-white ml-1">{selectedPasien.keluhan_awal}</strong>
                   </p>
@@ -863,20 +901,20 @@
             <form
               bind:this={tahap1El}
               onsubmit={handleSimpanRekamMedis}
-              class="scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-6 shadow-card space-y-5 transition-shadow duration-200 hover:shadow-md"
+              class="scroll-mt-16 lg:scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-6 shadow-card space-y-4 sm:space-y-5 transition-shadow duration-200 hover:shadow-md"
             >
               <div
                 class="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-slate-100"
               >
-                <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-tealMed">
-                  <span class="w-6 h-6 rounded-lg bg-tealMed-light border border-teal-200 flex items-center justify-center">
+                <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-tealMed min-w-0">
+                  <span class="w-6 h-6 rounded-lg bg-tealMed-light border border-teal-200 flex items-center justify-center shrink-0">
                     <FileText class="w-3.5 h-3.5 text-tealMed" />
                   </span>
-                  <span>Tahap 1 • Catatan Pemeriksaan & Rekam Medis (MOD-03)</span>
+                  <span class="leading-snug">Tahap 1 • Catatan Pemeriksaan & Rekam Medis (MOD-03)</span>
                 </div>
                 {#if savedRekamMedisId}
                   <span
-                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emeraldMed text-[11px] font-bold"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emeraldMed text-[11px] font-bold shrink-0"
                   >
                     <CheckCircle2 class="w-3.5 h-3.5" />
                     <span>Rekam Medis Tersimpan</span>
@@ -886,24 +924,24 @@
 
               {#if rmFeedback}
                 <div
-                  class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2"
+                  class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-start sm:items-center gap-2"
                 >
-                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0" />
+                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0 mt-0.5 sm:mt-0" />
                   <span>{rmFeedback}</span>
                 </div>
               {/if}
 
               <div class="space-y-2.5">
                 <div class="flex items-center gap-1.5 text-xs font-semibold text-muted">
-                  <Activity class="w-3.5 h-3.5 text-tealMed" />
+                  <Activity class="w-3.5 h-3.5 text-tealMed shrink-0" />
                   <span>Tanda Vital Pasien (Opsional)</span>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
                   <div
-                    class="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
+                    class="p-3 sm:p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
                   >
                     <div class="flex items-center justify-between mb-1.5">
-                      <label for="vital-td" class="text-[11px] font-bold text-slate-700">
+                      <label for="vital-td" class="text-xs sm:text-[11px] font-bold text-slate-700">
                         Tekanan Darah
                       </label>
                       <span class="text-[10px] font-mono font-semibold text-tealMed bg-teal-50 px-1.5 py-0.5 rounded">
@@ -915,15 +953,15 @@
                       type="text"
                       placeholder="120/80"
                       bind:value={pemeriksaan.tekanan_darah}
-                      class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
+                      class="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-base sm:text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
                     />
                   </div>
 
                   <div
-                    class="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
+                    class="p-3 sm:p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
                   >
                     <div class="flex items-center justify-between mb-1.5">
-                      <label for="vital-suhu" class="text-[11px] font-bold text-slate-700">
+                      <label for="vital-suhu" class="text-xs sm:text-[11px] font-bold text-slate-700">
                         Suhu Tubuh
                       </label>
                       <span class="text-[10px] font-mono font-semibold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">
@@ -933,17 +971,18 @@
                     <input
                       id="vital-suhu"
                       type="text"
+                      inputmode="decimal"
                       placeholder="36.5"
                       bind:value={pemeriksaan.suhu_tubuh}
-                      class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
+                      class="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-base sm:text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
                     />
                   </div>
 
                   <div
-                    class="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
+                    class="p-3 sm:p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
                   >
                     <div class="flex items-center justify-between mb-1.5">
-                      <label for="vital-bb" class="text-[11px] font-bold text-slate-700">
+                      <label for="vital-bb" class="text-xs sm:text-[11px] font-bold text-slate-700">
                         Berat Badan
                       </label>
                       <span class="text-[10px] font-mono font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
@@ -953,9 +992,10 @@
                     <input
                       id="vital-bb"
                       type="text"
+                      inputmode="decimal"
                       placeholder="60"
                       bind:value={pemeriksaan.berat_badan}
-                      class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
+                      class="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-base sm:text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
                     />
                   </div>
                 </div>
@@ -971,7 +1011,7 @@
                   required
                   bind:value={pemeriksaan.hasil_pemeriksaan}
                   placeholder="Tuliskan hasil pemeriksaan fisik, kondisi umum, dan tindakan medis..."
-                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-tealMed/25 focus:border-tealMed transition-all"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-tealMed/25 focus:border-tealMed transition-all"
                 ></textarea>
 
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -979,7 +1019,7 @@
                     <button
                       type="button"
                       onclick={() => handleAppendHasilChip(chip)}
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-tealMed-light text-slate-700 hover:text-tealMed border border-slate-200/90 hover:border-teal-200 text-[11px] font-medium active:scale-95 transition-all duration-150"
+                      class="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-tealMed-light text-slate-700 hover:text-tealMed border border-slate-200/90 hover:border-teal-200 text-left text-[11px] font-medium leading-snug active:scale-[0.98] transition-all duration-150"
                     >
                       <Sparkles class="w-3 h-3 text-tealMed shrink-0" />
                       <span>{chip}</span>
@@ -989,7 +1029,7 @@
               </div>
 
               <div>
-                <label for="diagnosis" class="block text-sm font-semibold text-ink mb-1">
+                <label for="diagnosis" class="block text-sm font-semibold text-ink mb-1.5">
                   Diagnosis Dokter <span class="text-rose-600">*</span>
                 </label>
                 <input
@@ -998,17 +1038,18 @@
                   required
                   bind:value={pemeriksaan.diagnosis}
                   placeholder="Contoh: ISPA Akut / Pulpitis / Hipertensi Derajat 1"
-                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-tealMed/25 focus:border-tealMed transition-all"
+                  class="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-tealMed/25 focus:border-tealMed transition-all"
                 />
               </div>
 
-              <div class="flex flex-wrap items-center gap-3 pt-1">
+              <div class="pt-1">
                 <button
                   type="submit"
                   disabled={savingRm}
-                  class="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-tealMed hover:bg-tealMed-hover hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white font-semibold text-xs sm:text-sm shadow-xs hover:shadow disabled:opacity-60 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  aria-busy={savingRm}
+                  class="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-tealMed hover:bg-tealMed-hover hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white font-semibold text-sm shadow-xs hover:shadow disabled:opacity-60 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 >
-                  <Save class="w-4 h-4" />
+                  <Save class="w-4 h-4 shrink-0" />
                   <span>{savingRm ? 'Menyimpan...' : 'Simpan Catatan Rekam Medis'}</span>
                 </button>
               </div>
@@ -1018,23 +1059,23 @@
             <form
               bind:this={tahap2El}
               onsubmit={handleKirimResepDigital}
-              class="scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-6 shadow-card space-y-4 transition-shadow duration-200 hover:shadow-md"
+              class="scroll-mt-16 lg:scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-6 shadow-card space-y-4 transition-shadow duration-200 hover:shadow-md"
             >
               <div
-                class="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-slate-100"
+                class="flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b border-slate-100"
               >
-                <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700">
-                  <span class="w-6 h-6 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center">
+                <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700 min-w-0">
+                  <span class="w-6 h-6 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center shrink-0">
                     <Pill class="w-3.5 h-3.5 text-sky-600" />
                   </span>
-                  <span>Tahap 2 • Resep Digital & Cek Stok Apotek (MOD-04)</span>
+                  <span class="leading-snug">Tahap 2 • Resep Digital & Cek Stok Apotek (MOD-04)</span>
                 </div>
 
                 {#if savedRekamMedisId && !sudahKirimResep}
                   <button
                     type="button"
                     onclick={handleAddObatItem}
-                    class="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 text-xs font-bold hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200"
+                    class="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 text-xs font-bold hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] shrink-0 transition-all duration-200"
                   >
                     <Plus class="w-3.5 h-3.5" />
                     <span>Tambah Obat</span>
@@ -1044,18 +1085,18 @@
 
               {#if resepFeedback}
                 <div
-                  class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2"
+                  class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-start sm:items-center gap-2"
                 >
-                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0" />
+                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0 mt-0.5 sm:mt-0" />
                   <span>{resepFeedback}</span>
                 </div>
               {/if}
 
               {#if !savedRekamMedisId}
                 <div
-                  class="p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-xs text-muted flex items-center gap-2.5"
+                  class="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-xs text-muted flex items-start sm:items-center gap-2.5 leading-relaxed"
                 >
-                  <Lock class="w-4 h-4 text-slate-400 shrink-0" />
+                  <Lock class="w-4 h-4 text-slate-400 shrink-0 mt-0.5 sm:mt-0" />
                   <span>
                     Simpan catatan pemeriksaan dan diagnosis pada <strong>Tahap 1</strong> terlebih dahulu untuk
                     membuka formulir resep digital.
@@ -1073,7 +1114,7 @@
                         ? 'text-amber-600'
                         : 'text-emeraldMed'}"
                     />
-                    <div class="space-y-1">
+                    <div class="space-y-1 leading-relaxed">
                       {#if isResepTerkirimSemuaLuar}
                         <p>
                           Resep dicatat sebagai <strong>Resep Luar</strong>
@@ -1101,7 +1142,7 @@
                       {/if}
 
                       {#if catatanResepTersimpan}
-                        <p class="text-[11px] opacity-85">
+                        <p class="text-[11px] opacity-85 break-words">
                           <strong>Catatan Dokter:</strong>
                           {catatanResepTersimpan}
                         </p>
@@ -1124,8 +1165,8 @@
                   <div
                     class="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1.5"
                   >
-                    <div class="flex items-center gap-2 font-bold text-amber-900">
-                      <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0" />
+                    <div class="flex items-start sm:items-center gap-2 font-bold text-amber-900">
+                      <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>{stokAlert.message}</span>
                     </div>
                     {#each stokAlert.details as d, i (i)}
@@ -1142,7 +1183,7 @@
                   <button
                     type="button"
                     onclick={handleAddObatItem}
-                    class="w-full text-xs text-muted hover:text-sky-700 bg-slate-50 hover:bg-sky-50/60 border border-dashed border-slate-300 hover:border-sky-300 rounded-2xl p-5 text-center transition-all duration-200 active:scale-[0.99]"
+                    class="w-full min-h-[76px] text-xs text-muted hover:text-sky-700 bg-slate-50 hover:bg-sky-50/60 border border-dashed border-slate-300 hover:border-sky-300 rounded-2xl p-5 text-center leading-relaxed transition-all duration-200 active:scale-[0.99]"
                   >
                     Klik <strong>+ Tambah Obat</strong> untuk menyusun resep digital dan memeriksa stok apotek
                     secara real-time.
@@ -1154,19 +1195,27 @@
                       {@const stokKurang = obatInfo && Number(item.jumlah) > Number(obatInfo.stok_tersedia)}
                       {@const isResepLuarItem = toBool(item.is_resep_luar)}
                       <div
-                        class="p-4 rounded-2xl border space-y-2.5 transition-all duration-200 {isResepLuarItem
+                        class="p-3.5 sm:p-4 rounded-2xl border space-y-3 transition-all duration-200 {isResepLuarItem
                           ? 'bg-amber-50/75 border-amber-300'
                           : stokKurang
                             ? 'bg-rose-50/60 border-rose-300'
                             : 'bg-slate-50/85 border-slate-200 hover:border-slate-300'}"
                       >
-                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-                          <div class="sm:col-span-5">
+                        <div class="grid grid-cols-12 gap-2.5 items-end">
+                          <!-- Pilihan Obat -->
+                          <div class="col-span-10 md:col-span-5">
+                            <label
+                              for="resep-obat-{idx}"
+                              class="block text-[11px] font-bold text-slate-600 mb-1"
+                            >
+                              Nama Obat #{idx + 1}
+                            </label>
                             <select
+                              id="resep-obat-{idx}"
                               aria-label="Pilih obat"
                               value={item.id_obat}
                               onchange={(e) => handleChangeObatItem(idx, 'id_obat', e.target.value)}
-                              class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                              class="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
                             >
                               {#each obatList as obat (obat.id_obat)}
                                 <option value={String(obat.id_obat)} selected={String(obat.id_obat) === String(item.id_obat)}>
@@ -1177,41 +1226,59 @@
                             </select>
                           </div>
 
-                          <div class="sm:col-span-2">
+                          <!-- Tombol Hapus di Kanan Atas pada Mobile, dan Kanan Akhir pada Desktop -->
+                          <div class="col-span-2 md:col-span-1 md:order-4 flex justify-end">
+                            <button
+                              type="button"
+                              onclick={() => handleRemoveObatItem(idx)}
+                              title="Hapus obat"
+                              aria-label="Hapus obat"
+                              class="w-[44px] h-[44px] inline-flex items-center justify-center rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white active:scale-90 transition-all duration-150"
+                            >
+                              <Trash2 class="w-4 h-4" />
+                            </button>
+                          </div>
+
+                          <!-- Jumlah Obat -->
+                          <div class="col-span-4 md:col-span-2 md:order-2">
+                            <label
+                              for="resep-jumlah-{idx}"
+                              class="block text-[11px] font-bold text-slate-600 mb-1"
+                            >
+                              Jumlah
+                            </label>
                             <input
+                              id="resep-jumlah-{idx}"
                               type="number"
+                              inputmode="numeric"
                               min="1"
                               required
                               aria-label="Jumlah obat"
                               value={item.jumlah}
                               oninput={(e) => handleChangeObatItem(idx, 'jumlah', e.target.value)}
                               placeholder="Jml"
-                              class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                              class="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
                             />
                           </div>
 
-                          <div class="sm:col-span-4">
+                          <!-- Aturan Pakai -->
+                          <div class="col-span-8 md:col-span-4 md:order-3">
+                            <label
+                              for="resep-aturan-{idx}"
+                              class="block text-[11px] font-bold text-slate-600 mb-1"
+                            >
+                              Aturan Pakai
+                            </label>
                             <input
+                              id="resep-aturan-{idx}"
                               type="text"
                               required
                               aria-label="Aturan pakai"
                               value={item.aturan_pakai}
                               oninput={(e) => handleChangeObatItem(idx, 'aturan_pakai', e.target.value)}
-                              placeholder="Contoh: 3 x 1 sesudah makan"
-                              class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                              placeholder="3 x 1 sesudah makan"
+                              class="w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
                             />
-                          </div>
-
-                          <div class="sm:col-span-1 flex justify-end">
-                            <button
-                              type="button"
-                              onclick={() => handleRemoveObatItem(idx)}
-                              title="Hapus obat"
-                              aria-label="Hapus obat"
-                              class="p-2 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white active:scale-90 transition-all duration-150"
-                            >
-                              <Trash2 class="w-4 h-4" />
-                            </button>
                           </div>
                         </div>
 
@@ -1221,7 +1288,7 @@
                             <button
                               type="button"
                               onclick={() => handleChangeObatItem(idx, 'aturan_pakai', aturan)}
-                              class="px-2 py-0.5 rounded-md text-[10px] font-medium border transition-all active:scale-95 {item.aturan_pakai === aturan
+                              class="min-h-[32px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-all active:scale-95 {item.aturan_pakai === aturan
                                 ? 'bg-sky-600 text-white border-sky-600'
                                 : 'bg-white text-slate-600 border-slate-200 hover:border-sky-300 hover:text-sky-700'}"
                             >
@@ -1231,24 +1298,24 @@
                         </div>
 
                         <div
-                          class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70"
+                          class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-200/70"
                         >
-                          <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                          <label class="inline-flex items-start sm:items-center gap-2 text-xs text-slate-700 cursor-pointer min-h-[32px]">
                             <input
                               type="checkbox"
                               checked={isResepLuarItem}
                               onchange={(e) => handleChangeObatItem(idx, 'is_resep_luar', e.target.checked)}
-                              class="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                              class="mt-0.5 sm:mt-0 w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
                             />
-                            <span class="inline-flex items-center gap-1 font-medium">
-                              <ExternalLink class="w-3.5 h-3.5 text-amber-600" />
+                            <span class="inline-flex items-center gap-1 font-medium leading-snug">
+                              <ExternalLink class="w-3.5 h-3.5 text-amber-600 shrink-0" />
                               <span>Tandai sebagai resep luar (tebus di luar puskesmas)</span>
                             </span>
                           </label>
 
                           {#if obatInfo}
                             <span
-                              class="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold {stokKurang && !isResepLuarItem
+                              class="self-start sm:self-center px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold shrink-0 {stokKurang && !isResepLuarItem
                                 ? 'bg-rose-100 text-rose-700'
                                 : 'bg-white border border-slate-200 text-slate-700'}"
                             >
@@ -1261,7 +1328,7 @@
                     {/each}
 
                     <div class="pt-1">
-                      <label for="catatan-resep" class="block text-xs font-semibold text-ink mb-1">
+                      <label for="catatan-resep" class="block text-xs font-semibold text-ink mb-1.5">
                         Catatan Tambahan Resep / Instruksi Obat Luar (Opsional)
                       </label>
                       <input
@@ -1269,7 +1336,7 @@
                         type="text"
                         bind:value={pemeriksaan.catatan_resep_luar}
                         placeholder="Tuliskan catatan khusus untuk apoteker atau instruksi resep luar..."
-                        class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                        class="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
                       />
                     </div>
 
@@ -1277,9 +1344,10 @@
                       <button
                         type="submit"
                         disabled={sendingResep}
-                        class="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-tealMed hover:bg-tealMed-hover hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white font-semibold text-xs sm:text-sm shadow-xs hover:shadow disabled:opacity-60 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                        aria-busy={sendingResep}
+                        class="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-tealMed hover:bg-tealMed-hover hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white font-semibold text-sm shadow-xs hover:shadow disabled:opacity-60 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
                       >
-                        <Send class="w-4 h-4" />
+                        <Send class="w-4 h-4 shrink-0" />
                         <span>{sendingResep ? 'Mengirim Resep...' : 'Kirim Resep Digital ke Apotek'}</span>
                       </button>
                     </div>
@@ -1291,12 +1359,12 @@
             <!-- RIWAYAT KUNJUNGAN & REKAM MEDIS PASIEN -->
             <div
               bind:this={riwayatEl}
-              class="scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-6 shadow-card space-y-4"
+              class="scroll-mt-16 lg:scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-6 shadow-card space-y-4"
             >
               <div
                 class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 pb-3 border-b border-slate-100"
               >
-                <span class="w-6 h-6 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center">
+                <span class="w-6 h-6 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
                   <History class="w-3.5 h-3.5 text-amber-600" />
                 </span>
                 <span>Riwayat Pemeriksaan Klinis Pasien</span>
@@ -1310,16 +1378,16 @@
                 <div class="space-y-3">
                   {#each riwayatKlinis as rw (rw.id_rekam_medis)}
                     <div
-                      class="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 hover:border-amber-300/80 hover:bg-white transition-all duration-200 space-y-1.5 text-xs"
+                      class="p-3.5 sm:p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 hover:border-amber-300/80 hover:bg-white transition-all duration-200 space-y-1.5 text-xs"
                     >
                       <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="font-bold text-ink">{rw.poli_tujuan} • Antrean {rw.no_antrean}</span>
-                        <span class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-muted font-mono text-[11px]">
+                        <span class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-muted font-mono text-[11px] shrink-0">
                           {formatTanggal(rw.tanggal_periksa)}
                         </span>
                       </div>
-                      <p class="text-slate-800"><strong>Diagnosis:</strong> {rw.diagnosis}</p>
-                      <p class="text-slate-600 whitespace-pre-line leading-relaxed">
+                      <p class="text-slate-800 break-words"><strong>Diagnosis:</strong> {rw.diagnosis}</p>
+                      <p class="text-slate-600 whitespace-pre-line leading-relaxed break-words">
                         <strong>Hasil Pemeriksaan:</strong>
                         {rw.hasil_pemeriksaan}
                       </p>

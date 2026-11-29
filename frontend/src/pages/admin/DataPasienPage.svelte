@@ -378,7 +378,9 @@
 </script>
 
 <div class="min-h-screen bg-clinical-grid flex flex-col">
-  <div class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-24 gap-6">
+  <div
+    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 gap-6"
+  >
     <main id="konten-utama" tabindex="-1" class="flex-1 min-w-0 space-y-5 sm:space-y-6">
       <!-- Header Halaman (Palet Azure Medical) -->
       <div class="page-head flex flex-col sm:flex-row sm:items-end justify-between gap-3.5 sm:gap-4">
@@ -465,7 +467,7 @@
         </div>
 
         <div class="flex flex-1 items-center gap-2 lg:max-w-md">
-          <div class="relative flex-1">
+          <div class="relative flex-1 min-w-0">
             <Search
               class="w-4 h-4 text-[#0D4A8C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
             />
@@ -504,7 +506,7 @@
         </div>
       </div>
 
-      <!-- Tabel Data Kunjungan & Keluhan -->
+      <!-- Kontainer Data Kunjungan & Keluhan -->
       <div
         class="bg-white border border-sky-200/80 rounded-3xl shadow-card overflow-hidden transition-opacity duration-200 {refreshing
           ? 'opacity-70 ring-2 ring-sky-200/80'
@@ -512,7 +514,148 @@
             ? 'ring-2 ring-emerald-300/70'
             : 'opacity-100'}"
       >
-        <div class="overflow-x-auto">
+        <!-- TAMPILAN KARTU MOBILE (< md) -->
+        <div class="md:hidden divide-y divide-slate-200/80">
+          {#if loading && safeList.length === 0}
+            {#each [1, 2, 3] as n (n)}
+              <div class="p-4 space-y-3 animate-pulse">
+                <div class="flex items-center justify-between">
+                  <div class="h-6 w-24 bg-slate-200 rounded-lg"></div>
+                  <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+                </div>
+                <div class="space-y-1.5">
+                  <div class="h-4 w-44 bg-slate-200 rounded"></div>
+                  <div class="h-3 w-36 bg-slate-100 rounded"></div>
+                </div>
+                <div class="h-16 bg-slate-100 rounded-2xl"></div>
+              </div>
+            {/each}
+          {:else if filteredList.length === 0}
+            <div class="p-5">
+              <EmptyState
+                title="Data pasien tidak ditemukan"
+                desc="Data kunjungan pasien tidak ditemukan. Coba kata kunci lain atau hapus filter pencarian."
+              />
+            </div>
+          {:else}
+            {#each filteredList as entry (entry.raw.id_pendaftaran)}
+              {@const row = entry.raw}
+              {@const isEditing = editingId === row.id_pendaftaran}
+              {@const pStyle = getPoliStyle(row.poli_tujuan)}
+              {@const PoliIcon = pStyle.icon}
+              <div class="p-4 space-y-3 hover:bg-sky-50/40 transition-colors">
+                <!-- Baris 1: Nomor Antrean + Tanggal & Status -->
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span
+                      class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {pStyle.ticket}"
+                    >
+                      {row.no_antrean}
+                    </span>
+                    <span class="text-xs font-mono text-muted truncate">
+                      {entry.tanggalLabel}
+                    </span>
+                  </div>
+                  <div class="shrink-0">
+                    <StatusBadge status={row.status_antrean} />
+                  </div>
+                </div>
+
+                <!-- Baris 2: Identitas Pasien -->
+                <div class="space-y-1 min-w-0">
+                  <p class="font-heading font-bold text-sm text-[#072448] leading-snug break-words">
+                    {row.nama_lengkap || '—'}
+                  </p>
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
+                    <span class="font-mono">NIK: {row.nik || '—'}</span>
+                    {#if row.no_hp}
+                      <span class="font-mono">HP: {row.no_hp}</span>
+                    {/if}
+                  </div>
+                </div>
+
+                <!-- Baris 3: Poliklinik & Keluhan Awal -->
+                <div class="rounded-2xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Keluhan Awal
+                    </span>
+                    <span
+                      class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 {pStyle.pill}"
+                    >
+                      <PoliIcon class="w-3 h-3" />
+                      <span>{row.poli_tujuan}</span>
+                    </span>
+                  </div>
+
+                  {#if isEditing}
+                    <textarea
+                      rows="3"
+                      use:autofocus
+                      disabled={savingKeluhan}
+                      aria-label="Ubah keluhan awal"
+                      bind:value={keluhanDraft}
+                      onkeydown={(e) => {
+                        if (e.key === 'Escape') handleCancelEdit();
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                          handleSaveKeluhan(row.id_pendaftaran);
+                        }
+                      }}
+                      class="w-full px-3 py-2 rounded-xl border border-[#0D4A8C] bg-white text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 disabled:opacity-60"
+                    ></textarea>
+                  {:else}
+                    <p class="text-xs text-slate-700 leading-relaxed break-words">
+                      {row.keluhan_awal || '—'}
+                    </p>
+                  {/if}
+                </div>
+
+                <!-- Baris 4: Aksi Ubah / Simpan Keluhan -->
+                <div class="flex items-center justify-end gap-2">
+                  {#if isEditing}
+                    <button
+                      type="button"
+                      disabled={savingKeluhan}
+                      onclick={handleCancelEdit}
+                      aria-label="Batal ubah keluhan"
+                      class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/75 text-rose-600 hover:bg-rose-100 active:scale-[0.97] text-xs font-semibold transition-[transform,background-color] disabled:opacity-50"
+                    >
+                      <X class="w-3.5 h-3.5" />
+                      <span>Batal</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingKeluhan}
+                      onclick={() => handleSaveKeluhan(row.id_pendaftaran)}
+                      class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-[transform,opacity] disabled:opacity-60"
+                    >
+                      {#if savingKeluhan}
+                        <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan...</span>
+                      {:else}
+                        <Check class="w-3.5 h-3.5" />
+                        <span>Simpan Keluhan</span>
+                      {/if}
+                    </button>
+                  {:else}
+                    <button
+                      type="button"
+                      disabled={savingKeluhan}
+                      onclick={() => handleStartEdit(row)}
+                      class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/70 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] text-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold transition-colors disabled:opacity-50"
+                    >
+                      <Edit3 class="w-3.5 h-3.5" />
+                      <span>Ubah Keluhan</span>
+                    </button>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          {/if}
+        </div>
+
+        <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+        <div class="hidden md:block overflow-x-auto">
           <table use:stackTable class="w-full text-left text-sm">
             <thead
               class="bg-gradient-to-r from-sky-50/90 via-slate-50/90 to-sky-50/75 text-[11px] font-bold uppercase tracking-wider text-[#072448]/80 border-b border-sky-200/80"

@@ -1,3 +1,4 @@
+<!-- frontend/src/components/BackToTop.svelte -->
 <script>
   import { onMount } from 'svelte';
   import { ArrowUp } from '@lucide/svelte';
@@ -50,7 +51,7 @@
   aria-label="Kembali ke atas halaman"
   title="Kembali ke atas"
   tabindex={show ? 0 : -1}
-  class="group fixed right-4 sm:right-6 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] lg:bottom-8 z-30 w-12 h-12 rounded-full bg-white text-[#072448] shadow-dock ring-1 ring-ink/10 flex items-center justify-center hover:bg-sky-50 hover:text-[#0D4A8C] hover:ring-[#0277BD]/45 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2 transition-[transform,opacity,background-color,color] duration-250 ease-out motion-reduce:transition-none {show
+  class="group fixed right-4 sm:right-6 bottom-[calc(7.75rem+env(safe-area-inset-bottom))] lg:bottom-8 z-40 w-12 h-12 rounded-full bg-white text-[#072448] shadow-dock ring-1 ring-ink/10 flex items-center justify-center hover:bg-sky-50 hover:text-[#0D4A8C] hover:ring-[#0277BD]/45 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2 transition-[transform,opacity,background-color,color] duration-250 ease-out motion-reduce:transition-none {show
     ? 'translate-y-0 opacity-100 scale-100'
     : 'translate-y-4 opacity-0 scale-90 pointer-events-none'}"
 >

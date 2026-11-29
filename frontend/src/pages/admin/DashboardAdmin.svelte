@@ -1,3 +1,4 @@
+<!-- frontend/src/pages/admin/DashboardAdmin.svelte -->
 <script>
   import StatCard from '../../components/StatCard.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
@@ -327,7 +328,7 @@
 
 <div class="min-h-screen bg-clinical-grid flex flex-col">
   <div
-    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-24 gap-6"
+    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 gap-6"
   >
     <main id="konten-utama" tabindex="-1" class="flex-1 min-w-0 space-y-5 sm:space-y-6">
       <!-- Header Operasional Loket -->
@@ -660,7 +661,7 @@
             <div
               role="group"
               aria-label="Filter status kunjungan"
-              class="flex items-center gap-1 p-1 rounded-xl bg-sky-50/85 border border-sky-200/80 overflow-x-auto max-w-full"
+              class="grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 rounded-xl bg-sky-50/85 border border-sky-200/80 w-full sm:w-auto"
             >
               {#each filterTabs as tab (tab.key)}
                 {@const active = statusFilter === tab.key}
@@ -668,12 +669,12 @@
                   type="button"
                   aria-pressed={active}
                   onclick={() => handleChangeFilter(tab.key)}
-                  class="shrink-0 min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] {active
+                  class="min-h-[36px] inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] {active
                     ? 'bg-[#0D4A8C] text-white shadow-2xs'
                     : 'text-slate-600 hover:text-[#072448]'}"
                 >
-                  {tab.label}
-                  <span class="font-mono text-[11px] {active ? 'text-sky-200' : 'opacity-75'}">
+                  <span class="truncate">{tab.label}</span>
+                  <span class="font-mono text-[11px] shrink-0 {active ? 'text-sky-200' : 'opacity-75'}">
                     ({tab.count})
                   </span>
                 </button>
@@ -691,7 +692,92 @@
           </div>
         </div>
 
-        <div class="overflow-x-auto">
+        <!-- TAMPILAN KARTU MOBILE (< md) -->
+        <div class="md:hidden divide-y divide-slate-200/80">
+          {#if loading && safeList.length === 0}
+            {#each [1, 2, 3] as n (n)}
+              <div class="p-4 space-y-3 animate-pulse motion-reduce:animate-none">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <div class="h-6 w-16 bg-slate-200 rounded-lg"></div>
+                    <div class="h-6 w-24 bg-slate-100 rounded-lg"></div>
+                  </div>
+                  <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+                </div>
+                <div class="h-16 bg-slate-100 rounded-xl"></div>
+                <div class="h-9 bg-slate-100 rounded-xl"></div>
+              </div>
+            {/each}
+          {:else if visibleKunjungan.length === 0}
+            <div class="p-5">
+              <EmptyState
+                title="Belum ada kunjungan"
+                desc="Belum ada data kunjungan pada kategori status ini. Daftar akan terisi otomatis saat ada pasien."
+              />
+            </div>
+          {:else}
+            {#each visibleKunjungan as row (row.id_pendaftaran)}
+              {@const poliStyle = getPoliStyle(row.poli_tujuan)}
+              {@const PoliIcon = poliStyle.icon}
+              <div class="p-4 space-y-3 hover:bg-sky-50/40 transition-colors">
+                <!-- Baris 1: Nomor Antrean, Poliklinik & Status -->
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span
+                      class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {poliStyle.ticketClass}"
+                    >
+                      {row.no_antrean}
+                    </span>
+                    <span
+                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliStyle.pillClass}"
+                    >
+                      <PoliIcon class="w-3.5 h-3.5 shrink-0" />
+                      <span>{row.poli_tujuan}</span>
+                    </span>
+                  </div>
+
+                  <div class="shrink-0">
+                    <StatusBadge status={row.status_antrean} />
+                  </div>
+                </div>
+
+                <!-- Baris 2: Identitas Pasien & Keluhan Awal -->
+                <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                  <div>
+                    <p class="font-semibold text-sm text-[#072448] leading-snug break-words">
+                      {row.nama_lengkap || '—'}
+                    </p>
+                    <p class="text-[11px] text-muted font-mono mt-0.5">
+                      NIK: {row.nik || '—'}
+                    </p>
+                  </div>
+
+                  <div class="pt-2 border-t border-slate-200/70 text-xs">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-muted block">
+                      Keluhan Awal
+                    </span>
+                    <p class="text-slate-700 mt-0.5 break-words leading-relaxed">
+                      {row.keluhan_awal || '—'}
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Baris 3: Tindakan -->
+                <a
+                  href="/admin/antrean"
+                  use:link
+                  class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/65 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold text-[#0D4A8C] transition-colors duration-150"
+                >
+                  <span>Kelola Antrean</span>
+                  <ArrowRight class="w-3.5 h-3.5" />
+                </a>
+              </div>
+            {/each}
+          {/if}
+        </div>
+
+        <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+        <div class="hidden md:block overflow-x-auto">
           <table use:stackTable class="w-full text-left text-sm">
             <thead
               class="bg-gradient-to-r from-sky-50/90 via-slate-50/90 to-sky-50/75 text-[11px] font-bold uppercase tracking-wider text-[#072448]/80 border-b border-sky-200/80"

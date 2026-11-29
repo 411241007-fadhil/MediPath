@@ -1,5 +1,6 @@
+<!-- frontend/src/pages/auth/RegisterPasien.svelte -->
 <script>
-  import { AlertCircle, Eye, EyeOff, ArrowLeft } from '@lucide/svelte';
+  import { AlertCircle, Eye, EyeOff, ArrowLeft, Loader2 } from '@lucide/svelte';
   import Logo from '../../components/Logo.svelte';
   import DateField from '../../components/DateField.svelte';
   import api from '../../lib/api.js';
@@ -106,6 +107,8 @@
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (isSubmitting) return;
+
     serverError = '';
     if (!validate()) {
       toast.warning(
@@ -143,29 +146,35 @@
   }
 
   function unlock(e) {
-    e.target.removeAttribute('readonly');
+    if (e.currentTarget?.hasAttribute('readonly')) {
+      e.currentTarget.removeAttribute('readonly');
+    }
   }
 
   const field =
-    'w-full h-[52px] px-4 rounded-xl border bg-white text-[15px] text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow]';
+    'w-full h-[52px] px-4 rounded-xl border bg-white text-base sm:text-[15px] text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow] disabled:opacity-65';
   const fieldOk = 'border-slate-300';
   const fieldBad = 'border-rose-400 bg-rose-50/40';
   const label = 'block text-sm font-semibold text-ink mb-2';
 </script>
 
 <div class="min-h-screen">
-  <div class="max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-12 pb-16">
-    <div class="flex items-center justify-between gap-4 mb-8">
-      <a href="/login" use:link class="inline-flex items-center gap-2 h-11 text-sm font-semibold text-muted hover:text-ink group">
-        <ArrowLeft class="w-4 h-4 transition-transform duration-300 ease-out group-hover:-translate-x-1" />
+  <div class="max-w-3xl mx-auto px-4 sm:px-8 pt-5 sm:pt-12 pb-[calc(9.5rem+env(safe-area-inset-bottom))] sm:pb-16">
+    <div class="flex items-center justify-between gap-4 mb-6 sm:mb-8">
+      <a
+        href="/login"
+        use:link
+        class="inline-flex items-center gap-2 min-h-[44px] text-sm font-semibold text-muted hover:text-ink group"
+      >
+        <ArrowLeft class="w-4 h-4 shrink-0 transition-transform duration-300 ease-out group-hover:-translate-x-1" />
         <span>Kembali ke halaman masuk</span>
       </a>
       <Logo size={32} />
     </div>
 
-    <div data-stagger class="space-y-6">
-      <div class="board register-board on-dark rounded-[28px] p-7 sm:p-12">
-        <!-- Latar Garis Gelombang Denyut Jantung (ECG Monitor - sama dengan DetailAkunPage) -->
+    <div data-stagger class="space-y-5 sm:space-y-6">
+      <div class="board register-board on-dark rounded-3xl sm:rounded-[28px] p-6 sm:p-10 md:p-12">
+        <!-- Latar Garis Gelombang Denyut Jantung (ECG Monitor) -->
         <svg
           aria-hidden="true"
           viewBox="0 0 900 120"
@@ -208,8 +217,10 @@
             <span class="live-dot"></span>
             Pasien baru
           </span>
-          <h1 class="font-heading text-[2rem] sm:text-5xl font-extrabold tracking-[-0.04em] leading-[1.02] mt-5 max-w-xl">Daftar akun pasien</h1>
-          <p class="text-sm sm:text-base text-white/75 mt-4 leading-relaxed max-w-lg">
+          <h1 class="font-heading text-[1.75rem] min-[380px]:text-[2rem] sm:text-5xl font-extrabold tracking-[-0.04em] leading-[1.06] sm:leading-[1.02] mt-4 sm:mt-5 max-w-xl">
+            Daftar akun pasien
+          </h1>
+          <p class="text-sm sm:text-base text-white/75 mt-3 sm:mt-4 leading-relaxed max-w-lg">
             Isi data sesuai KTP. Akun akan diverifikasi petugas loket sebelum Anda bisa mengambil antrean.
           </p>
         </div>
@@ -225,236 +236,266 @@
         </div>
       {/if}
 
-      <div class="rounded-[28px] bg-white ring-1 ring-ink/[0.07] shadow-card p-6 sm:p-9">
-      <form onsubmit={handleSubmit} autocomplete="off" class="space-y-10" novalidate>
-        <!-- 1. Identitas -->
-        <fieldset class="space-y-5">
-          <legend class="flex items-center gap-3 mb-1 w-full">
-            <span class="w-8 h-8 rounded-xl bg-tealMed-light text-tealMed ring-1 ring-tealMed/20 font-mono text-sm font-bold flex items-center justify-center">1</span>
-            <span class="font-heading text-lg font-bold text-ink">Identitas</span>
-            <span class="flex-1 h-px bg-line"></span>
-          </legend>
+      <div class="rounded-3xl sm:rounded-[28px] bg-white ring-1 ring-ink/[0.07] shadow-card p-5 sm:p-9">
+        <form onsubmit={handleSubmit} autocomplete="off" class="space-y-8 sm:space-y-10" novalidate>
+          <!-- 1. Identitas -->
+          <fieldset class="space-y-4 sm:space-y-5">
+            <legend class="flex items-center gap-3 mb-1 w-full">
+              <span class="w-8 h-8 rounded-xl bg-tealMed-light text-tealMed ring-1 ring-tealMed/20 font-mono text-sm font-bold flex items-center justify-center shrink-0">1</span>
+              <span class="font-heading text-base sm:text-lg font-bold text-ink">Identitas</span>
+              <span class="flex-1 h-px bg-line"></span>
+            </legend>
 
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div>
-              <div class="flex items-center justify-between mb-2">
-                <label for="reg-nik" class="text-sm font-semibold text-ink">NIK (16 digit)</label>
-                <span
-                  class="font-mono text-xs font-semibold {form.nik.length === 16 ? 'text-emerald-700' : 'text-muted'}"
-                >
-                  {form.nik.length}/16
-                </span>
-              </div>
-              <input
-                id="reg-nik"
-                type="text"
-                inputmode="numeric"
-                name="reg_nik_field"
-                autocomplete="off"
-                maxlength="16"
-                value={form.nik}
-                oninput={(e) => (form.nik = e.target.value.replace(/\D/g, ''))}
-                placeholder="3275xxxxxxxxxxxx"
-                aria-invalid={errors.nik ? 'true' : undefined}
-                class="{field} font-mono {errors.nik ? fieldBad : fieldOk}"
-              />
-              {#if errors.nik}<p class="text-xs text-rose-700 mt-1.5">{errors.nik}</p>{/if}
-            </div>
-
-            <div>
-              <label for="reg-nama" class={label}>Nama lengkap</label>
-              <input
-                id="reg-nama"
-                type="text"
-                name="reg_fullname_field"
-                autocomplete="off"
-                bind:value={form.nama_lengkap}
-                placeholder="Sesuai KTP"
-                aria-invalid={errors.nama_lengkap ? 'true' : undefined}
-                class="{field} {errors.nama_lengkap ? fieldBad : fieldOk}"
-              />
-              {#if errors.nama_lengkap}<p class="text-xs text-rose-700 mt-1.5">{errors.nama_lengkap}</p>{/if}
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 sm:grid-cols-12 gap-5">
-            <div class="sm:col-span-7">
-              <span class={label}>Tanggal lahir</span>
-              <DateField
-                id="reg-tgl-lahir"
-                bind:value={form.tanggal_lahir}
-                invalid={!!errors.tanggal_lahir || (Boolean(form.tanggal_lahir) && !isTanggalLahirValid(form.tanggal_lahir))}
-              />
-              {#if saranNik && form.tanggal_lahir !== saranNik.iso}
-                <button
-                  type="button"
-                  onclick={pakaiSaranNik}
-                  class="mt-2 inline-flex items-center gap-2 rounded-full bg-tealMed/10 hover:bg-tealMed/15 text-tealMed text-xs font-semibold px-3.5 py-2 min-h-[36px] transition"
-                >
-                  Isi dari NIK: {saranNik.label} · {saranNik.jk}
-                </button>
-              {/if}
-              {#if errors.tanggal_lahir}
-                <p class="text-xs text-rose-700 mt-1.5">{errors.tanggal_lahir}</p>
-              {:else if form.tanggal_lahir && !isTanggalLahirValid(form.tanggal_lahir)}
-                <p class="text-xs text-rose-700 mt-1.5">Tanggal lahir tidak valid. Gunakan tanggal sebelum hari ini.</p>
-              {/if}
-            </div>
-
-            <div class="sm:col-span-5">
-              <span class={label}>Jenis kelamin</span>
-              <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Jenis kelamin">
-                {#each ['Laki-laki', 'Perempuan'] as jk (jk)}
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={form.jenis_kelamin === jk}
-                    onclick={() => (form.jenis_kelamin = jk)}
-                    class="h-[52px] px-3 rounded-xl border text-sm font-semibold {form.jenis_kelamin === jk
-                      ? 'bg-tealMed text-white border-tealMed'
-                      : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'}"
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <label for="reg-nik" class="text-sm font-semibold text-ink">NIK (16 digit)</label>
+                  <span
+                    class="font-mono text-xs font-semibold tabular-nums {form.nik.length === 16 ? 'text-emerald-700' : 'text-muted'}"
                   >
-                    {jk}
-                  </button>
-                {/each}
-              </div>
-            </div>
-          </div>
-        </fieldset>
-
-        <!-- 2. Kontak -->
-        <fieldset class="space-y-5">
-          <legend class="flex items-center gap-3 mb-1 w-full">
-            <span class="w-8 h-8 rounded-xl bg-tealMed-light text-tealMed ring-1 ring-tealMed/20 font-mono text-sm font-bold flex items-center justify-center">2</span>
-            <span class="font-heading text-lg font-bold text-ink">Kontak dan alamat</span>
-            <span class="flex-1 h-px bg-line"></span>
-          </legend>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div>
-              <label for="reg-hp" class={label}>Nomor telepon / WhatsApp</label>
-              <input
-                id="reg-hp"
-                type="tel"
-                inputmode="tel"
-                name="reg_phone_field"
-                autocomplete="off"
-                value={form.no_hp}
-                oninput={(e) => (form.no_hp = e.target.value.replace(/\D/g, ''))}
-                placeholder="0812xxxxxxxx"
-                aria-invalid={errors.no_hp ? 'true' : undefined}
-                class="{field} font-mono {errors.no_hp ? fieldBad : fieldOk}"
-              />
-              {#if errors.no_hp}<p class="text-xs text-rose-700 mt-1.5">{errors.no_hp}</p>{/if}
-            </div>
-
-            <div>
-              <label for="reg-email" class={label}>Alamat email</label>
-              <input
-                id="reg-email"
-                type="email"
-                name="reg_email_field"
-                autocomplete="off"
-                readonly
-                onfocus={unlock}
-                bind:value={form.email}
-                placeholder="nama@email.com"
-                aria-invalid={errors.email ? 'true' : undefined}
-                class="{field} {errors.email ? fieldBad : fieldOk}"
-              />
-              {#if errors.email}<p class="text-xs text-rose-700 mt-1.5">{errors.email}</p>{/if}
-            </div>
-          </div>
-
-          <div>
-            <label for="reg-alamat" class={label}>
-              Alamat domisili <span class="font-normal text-muted">(opsional)</span>
-            </label>
-            <textarea
-              id="reg-alamat"
-              rows="3"
-              bind:value={form.alamat}
-              placeholder="Nama jalan, RT/RW, kelurahan, kecamatan"
-              class="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-[15px] text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow]"
-            ></textarea>
-          </div>
-        </fieldset>
-
-        <!-- 3. Akun -->
-        <fieldset class="space-y-5">
-          <legend class="flex items-center gap-3 mb-1 w-full">
-            <span class="w-8 h-8 rounded-xl bg-tealMed-light text-tealMed ring-1 ring-tealMed/20 font-mono text-sm font-bold flex items-center justify-center">3</span>
-            <span class="font-heading text-lg font-bold text-ink">Akun masuk</span>
-            <span class="flex-1 h-px bg-line"></span>
-          </legend>
-
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div>
-              <label for="reg-username" class={label}>Username</label>
-              <input
-                id="reg-username"
-                type="text"
-                name="reg_username_field"
-                autocomplete="off"
-                autocapitalize="none"
-                value={form.username}
-                oninput={(e) => (form.username = e.target.value.toLowerCase().replace(/\s/g, ''))}
-                placeholder="ahmad.fauzi"
-                aria-invalid={errors.username ? 'true' : undefined}
-                class="{field} {errors.username ? fieldBad : fieldOk}"
-              />
-              {#if errors.username}<p class="text-xs text-rose-700 mt-1.5">{errors.username}</p>{/if}
-            </div>
-
-            <div>
-              <label for="reg-password" class={label}>Kata sandi</label>
-              <div class="relative">
+                    {form.nik.length}/16
+                  </span>
+                </div>
                 <input
-                  id="reg-password"
-                  type={showPassword ? 'text' : 'password'}
-                  name="reg_password_field"
-                  autocomplete="new-password"
+                  id="reg-nik"
+                  type="text"
+                  inputmode="numeric"
+                  name="medipath_reg_nik"
+                  autocomplete="off"
                   readonly
                   onfocus={unlock}
-                  bind:value={form.password}
-                  placeholder="Minimal 6 karakter"
-                  aria-invalid={errors.password ? 'true' : undefined}
-                  class="{field} pr-12 {errors.password ? fieldBad : fieldOk}"
+                  onclick={unlock}
+                  maxlength="16"
+                  disabled={isSubmitting}
+                  value={form.nik}
+                  oninput={(e) => (form.nik = e.target.value.replace(/\D/g, ''))}
+                  placeholder="3275xxxxxxxxxxxx"
+                  aria-invalid={errors.nik ? 'true' : undefined}
+                  class="{field} font-mono {errors.nik ? fieldBad : fieldOk}"
                 />
-                <button
-                  type="button"
-                  onclick={() => (showPassword = !showPassword)}
-                  aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
-                  aria-pressed={showPassword}
-                  class="absolute inset-y-0 right-0 w-12 flex items-center justify-center text-slate-500 hover:text-ink"
-                >
-                  {#if showPassword}
-                    <EyeOff class="w-[18px] h-[18px]" />
-                  {:else}
-                    <Eye class="w-[18px] h-[18px]" />
-                  {/if}
-                </button>
+                {#if errors.nik}<p class="text-xs text-rose-700 mt-1.5">{errors.nik}</p>{/if}
               </div>
-              {#if errors.password}<p class="text-xs text-rose-700 mt-1.5">{errors.password}</p>{/if}
+
+              <div>
+                <label for="reg-nama" class={label}>Nama lengkap</label>
+                <input
+                  id="reg-nama"
+                  type="text"
+                  name="medipath_reg_fullname"
+                  autocomplete="off"
+                  readonly
+                  onfocus={unlock}
+                  onclick={unlock}
+                  disabled={isSubmitting}
+                  bind:value={form.nama_lengkap}
+                  placeholder="Sesuai KTP"
+                  aria-invalid={errors.nama_lengkap ? 'true' : undefined}
+                  class="{field} {errors.nama_lengkap ? fieldBad : fieldOk}"
+                />
+                {#if errors.nama_lengkap}<p class="text-xs text-rose-700 mt-1.5">{errors.nama_lengkap}</p>{/if}
+              </div>
             </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 sm:gap-5">
+              <div class="sm:col-span-7">
+                <span class={label}>Tanggal lahir</span>
+                <DateField
+                  id="reg-tgl-lahir"
+                  bind:value={form.tanggal_lahir}
+                  invalid={!!errors.tanggal_lahir || (Boolean(form.tanggal_lahir) && !isTanggalLahirValid(form.tanggal_lahir))}
+                />
+                {#if saranNik && (form.tanggal_lahir !== saranNik.iso || form.jenis_kelamin !== saranNik.jk)}
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onclick={pakaiSaranNik}
+                    class="mt-2 inline-flex items-center gap-2 rounded-full bg-tealMed/10 hover:bg-tealMed/15 active:scale-[0.98] text-tealMed text-xs font-semibold px-3.5 py-2 min-h-[36px] transition"
+                  >
+                    Isi dari NIK: {saranNik.label} · {saranNik.jk}
+                  </button>
+                {/if}
+                {#if errors.tanggal_lahir}
+                  <p class="text-xs text-rose-700 mt-1.5">{errors.tanggal_lahir}</p>
+                {:else if form.tanggal_lahir && !isTanggalLahirValid(form.tanggal_lahir)}
+                  <p class="text-xs text-rose-700 mt-1.5">Tanggal lahir tidak valid. Gunakan tanggal sebelum hari ini.</p>
+                {/if}
+              </div>
+
+              <div class="sm:col-span-5">
+                <span class={label}>Jenis kelamin</span>
+                <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Jenis kelamin">
+                  {#each ['Laki-laki', 'Perempuan'] as jk (jk)}
+                    <button
+                      type="button"
+                      role="radio"
+                      disabled={isSubmitting}
+                      aria-checked={form.jenis_kelamin === jk}
+                      onclick={() => (form.jenis_kelamin = jk)}
+                      class="h-[52px] px-3 rounded-xl border text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-tealMed/15 {form.jenis_kelamin === jk
+                        ? 'bg-tealMed text-white border-tealMed shadow-2xs'
+                        : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'}"
+                    >
+                      {jk}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <!-- 2. Kontak -->
+          <fieldset class="space-y-4 sm:space-y-5">
+            <legend class="flex items-center gap-3 mb-1 w-full">
+              <span class="w-8 h-8 rounded-xl bg-tealMed-light text-tealMed ring-1 ring-tealMed/20 font-mono text-sm font-bold flex items-center justify-center shrink-0">2</span>
+              <span class="font-heading text-base sm:text-lg font-bold text-ink">Kontak dan alamat</span>
+              <span class="flex-1 h-px bg-line"></span>
+            </legend>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+              <div>
+                <label for="reg-hp" class={label}>Nomor telepon / WhatsApp</label>
+                <input
+                  id="reg-hp"
+                  type="tel"
+                  inputmode="tel"
+                  name="medipath_reg_phone"
+                  autocomplete="off"
+                  readonly
+                  onfocus={unlock}
+                  onclick={unlock}
+                  disabled={isSubmitting}
+                  value={form.no_hp}
+                  oninput={(e) => (form.no_hp = e.target.value.replace(/\D/g, ''))}
+                  placeholder="0812xxxxxxxx"
+                  aria-invalid={errors.no_hp ? 'true' : undefined}
+                  class="{field} font-mono {errors.no_hp ? fieldBad : fieldOk}"
+                />
+                {#if errors.no_hp}<p class="text-xs text-rose-700 mt-1.5">{errors.no_hp}</p>{/if}
+              </div>
+
+              <div>
+                <label for="reg-email" class={label}>Alamat email</label>
+                <input
+                  id="reg-email"
+                  type="email"
+                  name="medipath_reg_email"
+                  autocomplete="off"
+                  readonly
+                  onfocus={unlock}
+                  onclick={unlock}
+                  disabled={isSubmitting}
+                  bind:value={form.email}
+                  placeholder="nama@email.com"
+                  aria-invalid={errors.email ? 'true' : undefined}
+                  class="{field} {errors.email ? fieldBad : fieldOk}"
+                />
+                {#if errors.email}<p class="text-xs text-rose-700 mt-1.5">{errors.email}</p>{/if}
+              </div>
+            </div>
+
+            <div>
+              <label for="reg-alamat" class={label}>
+                Alamat domisili <span class="font-normal text-muted">(opsional)</span>
+              </label>
+              <textarea
+                id="reg-alamat"
+                name="medipath_reg_address"
+                rows="3"
+                disabled={isSubmitting}
+                bind:value={form.alamat}
+                placeholder="Nama jalan, RT/RW, kelurahan, kecamatan"
+                class="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-base sm:text-[15px] text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow] disabled:opacity-65"
+              ></textarea>
+            </div>
+          </fieldset>
+
+          <!-- 3. Akun -->
+          <fieldset class="space-y-4 sm:space-y-5">
+            <legend class="flex items-center gap-3 mb-1 w-full">
+              <span class="w-8 h-8 rounded-xl bg-tealMed-light text-tealMed ring-1 ring-tealMed/20 font-mono text-sm font-bold flex items-center justify-center shrink-0">3</span>
+              <span class="font-heading text-base sm:text-lg font-bold text-ink">Akun masuk</span>
+              <span class="flex-1 h-px bg-line"></span>
+            </legend>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+              <div>
+                <label for="reg-username" class={label}>Username</label>
+                <input
+                  id="reg-username"
+                  type="text"
+                  name="medipath_reg_username"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  readonly
+                  onfocus={unlock}
+                  onclick={unlock}
+                  disabled={isSubmitting}
+                  value={form.username}
+                  oninput={(e) => (form.username = e.target.value.toLowerCase().replace(/\s/g, ''))}
+                  placeholder="ahmad.fauzi"
+                  aria-invalid={errors.username ? 'true' : undefined}
+                  class="{field} {errors.username ? fieldBad : fieldOk}"
+                />
+                {#if errors.username}<p class="text-xs text-rose-700 mt-1.5">{errors.username}</p>{/if}
+              </div>
+
+              <div>
+                <label for="reg-password" class={label}>Kata sandi</label>
+                <div class="relative">
+                  <input
+                    id="reg-password"
+                    type={showPassword ? 'text' : 'password'}
+                    name="medipath_reg_password"
+                    autocomplete="new-password"
+                    readonly
+                    onfocus={unlock}
+                    onclick={unlock}
+                    disabled={isSubmitting}
+                    bind:value={form.password}
+                    placeholder="Minimal 6 karakter"
+                    aria-invalid={errors.password ? 'true' : undefined}
+                    class="{field} pr-12 {errors.password ? fieldBad : fieldOk}"
+                  />
+                  <button
+                    type="button"
+                    onclick={() => (showPassword = !showPassword)}
+                    aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                    aria-pressed={showPassword}
+                    class="absolute inset-y-0 right-0 w-12 flex items-center justify-center text-slate-500 hover:text-ink transition-colors"
+                  >
+                    {#if showPassword}
+                      <EyeOff class="w-[18px] h-[18px]" />
+                    {:else}
+                      <Eye class="w-[18px] h-[18px]" />
+                    {/if}
+                  </button>
+                </div>
+                {#if errors.password}<p class="text-xs text-rose-700 mt-1.5">{errors.password}</p>{/if}
+              </div>
+            </div>
+          </fieldset>
+
+          <div class="space-y-4 pt-1">
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              aria-busy={isSubmitting}
+              class="w-full h-[54px] rounded-2xl bg-tealMed hover:bg-tealMed/90 active:scale-[0.99] text-white text-base font-semibold shadow-sm inline-flex items-center justify-center gap-2 transition-all duration-150 disabled:opacity-65 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-tealMed/25"
+            >
+              {#if isSubmitting}
+                <Loader2 class="w-5 h-5 animate-spin shrink-0" />
+                <span>Menyimpan pendaftaran...</span>
+              {:else}
+                <span>Daftar akun pasien</span>
+              {/if}
+            </button>
+
+            <p class="text-center text-sm text-muted">
+              Sudah punya akun?
+              <a href="/login" use:link class="text-tealMed font-semibold link-draw">Masuk di sini</a>
+            </p>
           </div>
-        </fieldset>
-
-        <div class="space-y-4">
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            class="w-full h-[54px] rounded-2xl bg-tealMed text-white text-base"
-          >
-            {isSubmitting ? 'Menyimpan pendaftaran...' : 'Daftar akun pasien'}
-          </button>
-
-          <p class="text-center text-sm text-muted">
-            Sudah punya akun?
-            <a href="/login" use:link class="text-tealMed font-semibold link-draw">Masuk di sini</a>
-          </p>
-        </div>
-      </form>
+        </form>
       </div>
     </div>
   </div>

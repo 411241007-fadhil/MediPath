@@ -9,7 +9,7 @@ const farmasiRoutes = require('./routes/farmasiRoutes');
 
 const app = express();
 
-// CORS: izinkan localhost (dev/preview) dan origin tambahan dari CORS_ORIGIN (pisahkan dengan koma).
+// CORS: izinkan localhost, domain tunnel ngrok, dan origin tambahan dari CORS_ORIGIN (pisahkan dengan koma).
 const originTambahan = (process.env.CORS_ORIGIN || '')
   .split(',')
   .map((o) => o.trim())
@@ -17,7 +17,12 @@ const originTambahan = (process.env.CORS_ORIGIN || '')
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || originTambahan.includes(origin)) {
+      if (
+        !origin ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+        /^https:\/\/[a-z0-9-]+\.ngrok(-free)?\.(dev|app|io)$/.test(origin) ||
+        originTambahan.includes(origin)
+      ) {
         return callback(null, true);
       }
       return callback(new Error('Origin tidak diizinkan oleh CORS.'));
