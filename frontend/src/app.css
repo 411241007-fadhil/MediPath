@@ -163,11 +163,17 @@
 
 /* ---- Kerangka aplikasi -------------------------------------------------- */
 
+.min-h-dvh {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
 .app-body {
   min-height: 100vh;
   min-height: 100dvh;
 }
 .app-body[data-chrome='true'] {
+  min-height: calc(100vh - var(--topbar-h));
   min-height: calc(100dvh - var(--topbar-h));
 }
 

@@ -3,20 +3,44 @@
 // Prinsip:
 // - Roda mouse/touchpad/sentuhan TIDAK dibajak. Browser memakai gulir bawaan (compositor/GPU)
 //   sehingga tetap 60fps di Chrome, Edge, Firefox, Safari, dan perangkat sentuh.
-// - Gulir terprogram (tombol "Kembali ke atas", lompat ke bagian halaman) memakai
+// - Gulir terprogram (tombol "Kembali ke atas", lompat ke bagian halaman, anchor #) memakai
 //   `behavior: 'smooth'` bawaan bila browser mendukung. Browser lama (mis. Safari < 15.4)
 //   memakai animasi requestAnimationFrame sebagai cadangan.
 // - Dihentikan seketika bila pengguna menggulir sendiri, dan dimatikan bila pengguna
 //   memilih "kurangi gerakan" di sistemnya.
 
 let stateBound = false;
+let unbindListeners = null;
 let revealObserver = null;
 const processedReveals = new WeakSet();
 
-const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const reduced = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function fokusTargetAnchor(el) {
+  if (!el || typeof el.focus !== 'function') return;
+  const sudahFocusable = el.hasAttribute('tabindex') || /^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
+  if (!sudahFocusable) {
+    el.setAttribute('tabindex', '-1');
+    el.addEventListener(
+      'blur',
+      () => {
+        el.removeAttribute('tabindex');
+      },
+      { once: true }
+    );
+  }
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    el.focus();
+  }
+}
 
 function bindScrollState() {
-  if (stateBound) return;
+  if (stateBound || typeof window === 'undefined' || typeof document === 'undefined') return;
   stateBound = true;
 
   const root = document.documentElement;
@@ -56,9 +80,37 @@ function bindScrollState() {
     }
   };
 
+  const onAnchorClick = (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    const anchor = e.target?.closest?.('a[href^="#"]');
+    if (!anchor) return;
+    const href = anchor.getAttribute('href');
+    if (!href || href === '#') return;
+    if (scrollToHash(href, { updateHistory: true })) {
+      e.preventDefault();
+    }
+  };
+
+  const onHashChange = () => {
+    if (window.location.hash && window.location.hash !== '#') {
+      scrollToHash(window.location.hash, { updateHistory: false });
+    }
+  };
+
   window.addEventListener('scroll', requestUpdate, { passive: true });
   window.addEventListener('resize', requestUpdate, { passive: true });
+  document.addEventListener('click', onAnchorClick);
+  window.addEventListener('hashchange', onHashChange);
   update();
+
+  unbindListeners = () => {
+    window.removeEventListener('scroll', requestUpdate);
+    window.removeEventListener('resize', requestUpdate);
+    document.removeEventListener('click', onAnchorClick);
+    window.removeEventListener('hashchange', onHashChange);
+  };
 }
 
 export function initSmoothScroll() {
@@ -68,10 +120,15 @@ export function initSmoothScroll() {
 export function destroySmoothScroll() {
   revealObserver?.disconnect();
   revealObserver = null;
+  if (unbindListeners) {
+    unbindListeners();
+    unbindListeners = null;
+  }
+  stateBound = false;
 }
 
 export function refreshReveals() {
-  if (typeof IntersectionObserver === 'undefined') return;
+  if (typeof IntersectionObserver === 'undefined' || typeof document === 'undefined') return;
 
   if (reduced()) {
     document.querySelectorAll('.reveal-pending').forEach((el) => el.classList.remove('reveal-pending'));
@@ -124,8 +181,8 @@ const rootEl = () => document.documentElement;
 // Diuji lewat properti CSS `scroll-behavior`, cara baku untuk mendeteksi fitur ini. Safari lama
 // membaca opsi `behavior` pada scrollTo() tetapi mengabaikannya, jadi uji lewat opsi tidak andal.
 export const deteksiSmoothBawaan = (gayaRoot) => Boolean(gayaRoot) && 'scrollBehavior' in gayaRoot;
-const dukungSmoothBawaan =
-  typeof document !== 'undefined' && deteksiSmoothBawaan(document.documentElement.style);
+const bisaSmoothBawaan = () =>
+  typeof document !== 'undefined' && deteksiSmoothBawaan(document.documentElement?.style);
 
 export const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 export const lamaGulir = (jarak) => Math.min(700, Math.max(260, Math.abs(jarak) * 0.45));
@@ -180,14 +237,17 @@ export function scrollInstant(x, y) {
   root.style.scrollBehavior = sebelumnya;
 }
 
-const batasY = (y) => Math.max(0, Math.min(y, rootEl().scrollHeight - window.innerHeight));
+const batasY = (y) => {
+  const maxY = Math.max(0, rootEl().scrollHeight - window.innerHeight);
+  return Math.max(0, Math.min(y, maxY));
+};
 
 function gulirWindow(y, immediate) {
   const tujuan = batasY(y);
   if (immediate || reduced()) {
     batalkanAnimasi(window);
     scrollInstant(0, tujuan);
-  } else if (dukungSmoothBawaan) {
+  } else if (bisaSmoothBawaan()) {
     window.scrollTo({ top: tujuan, left: 0, behavior: 'smooth' });
   } else {
     animasiRaf(window, tujuan, { jendela: true });
@@ -209,6 +269,36 @@ export function scrollToEl(el, { immediate = false, offset } = {}) {
   gulirWindow(y, immediate);
 }
 
+// Gulir ke target anchor `#id` dengan memperhitungkan offset dan fokus aksesibel.
+export function scrollToHash(
+  hash,
+  { immediate = false, offset, updateHistory = false, focus = true } = {}
+) {
+  if (typeof document === 'undefined' || !hash) return false;
+  const rawId = String(hash).replace(/^#/, '');
+  if (!rawId) return false;
+
+  let id = rawId;
+  try {
+    id = decodeURIComponent(rawId);
+  } catch {
+    id = rawId;
+  }
+
+  const targetEl = document.getElementById(id);
+  if (!targetEl) return false;
+
+  scrollToEl(targetEl, { immediate, offset });
+  if (focus) fokusTargetAnchor(targetEl);
+  if (updateHistory && typeof window !== 'undefined' && window.history?.pushState) {
+    const nextUrl = `${window.location.pathname}${window.location.search}#${encodeURIComponent(id)}`;
+    if (window.location.hash !== `#${id}` && window.location.hash !== `#${encodeURIComponent(id)}`) {
+      window.history.pushState({}, '', nextUrl);
+    }
+  }
+  return true;
+}
+
 export function scrollToTop({ immediate = false } = {}) {
   gulirWindow(0, immediate);
 }
@@ -220,7 +310,7 @@ export function scrollBoxTo(box, top, { immediate = false } = {}) {
   if (immediate || reduced()) {
     batalkanAnimasi(box);
     box.scrollTop = tujuan;
-  } else if (dukungSmoothBawaan) {
+  } else if (bisaSmoothBawaan()) {
     box.scrollTo({ top: tujuan, behavior: 'smooth' });
   } else {
     animasiRaf(box, tujuan, { jendela: false });

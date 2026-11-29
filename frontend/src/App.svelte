@@ -1,7 +1,7 @@
 <script>
   import { auth, homeByRole } from './lib/auth.svelte.js';
   import { route, navigate } from './lib/router.svelte.js';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { toast } from './lib/toast.svelte.js';
   import ToastHost from './components/ToastHost.svelte';
   import BackToTop from './components/BackToTop.svelte';
@@ -10,7 +10,7 @@
   import {
     initSmoothScroll,
     destroySmoothScroll,
-    scrollToEl,
+    scrollToHash,
     scrollToTop,
     refreshReveals,
   } from './lib/scroll.js';
@@ -89,23 +89,31 @@
     };
   });
 
+  let Page = $state.raw(null);
+  let loadSeq = 0;
+
   $effect(() => {
     normalizedPath;
     pageError = null;
+    if (!route.hash) {
+      scrollToTop({ immediate: true });
+    }
+  });
+
+  $effect(() => {
+    normalizedPath;
+    const currentPage = Page;
     const hash = route.hash;
 
     const t1 = setTimeout(refreshReveals, 140);
     const t2 = setTimeout(refreshReveals, 750);
 
-    if (hash) {
-      const targetEl = document.getElementById(hash.replace('#', ''));
-      if (targetEl) {
-        scrollToEl(targetEl);
-      } else {
-        scrollToTop({ immediate: true });
-      }
-    } else {
-      scrollToTop({ immediate: true });
+    if (hash && currentPage) {
+      tick().then(() => {
+        if (!scrollToHash(hash)) {
+          scrollToTop({ immediate: true });
+        }
+      });
     }
 
     return () => {
@@ -114,8 +122,6 @@
     };
   });
 
-  let Page = $state.raw(null);
-  let loadSeq = 0;
   $effect(() => {
     const load = resolved.load;
     const seq = ++loadSeq;
