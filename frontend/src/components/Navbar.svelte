@@ -1,0 +1,359 @@
+<script>
+  import {
+    LogOut,
+    Home,
+    Lock,
+    LayoutDashboard,
+    ListOrdered,
+    Users,
+    ShieldCheck,
+    Stethoscope,
+    Pill,
+    User,
+    Plus,
+    Clock,
+    ListChecks,
+    ChevronDown,
+  } from '@lucide/svelte';
+  import { tick } from 'svelte';
+  import Logo from './Logo.svelte';
+  import { auth, logoutUser, homeByRole } from '../lib/auth.svelte.js';
+  import { inisialDari } from '../lib/format.js';
+  import { toast } from '../lib/toast.svelte.js';
+  import { navigate, isActivePath, link } from '../lib/router.svelte.js';
+
+  const roleLabels = {
+    pasien: 'Pasien',
+    admin_loket: 'Admin Loket',
+    dokter: 'Dokter Pemeriksa',
+    apoteker: 'Apoteker Farmasi',
+  };
+
+  const alurLoketSteps = [
+    'Verifikasi akun dan terbitkan antrean',
+    'Panggil pasien ke ruang poli',
+    'Pantau status pemeriksaan dokter',
+  ];
+
+  const user = $derived(auth.user);
+
+  function handleLogout() {
+    logoutUser();
+    navigate('/login');
+  }
+
+  const isUnverifiedPasien = $derived(
+    user?.role === 'pasien' && user?.is_verified !== undefined && Number(user.is_verified) === 0
+  );
+
+  const initials = $derived(inisialDari(user?.nama_lengkap, 'U'));
+
+  const homePath = $derived(homeByRole[user?.role] || '/');
+
+  function blockedDaftar() {
+    toast.warning(
+      'Akun Anda belum diverifikasi oleh Admin Loket. Pendaftaran berobat dibuka setelah identitas KTP/NIK diverifikasi.',
+      'Akun Menunggu Verifikasi'
+    );
+  }
+
+  const items = $derived.by(() => {
+    switch (user?.role) {
+      case 'pasien':
+        return [
+          { to: '/pasien', end: true, label: 'Beranda', short: 'Beranda', icon: Home },
+          {
+            to: '/pasien/daftar',
+            end: false,
+            label: 'Daftar Berobat',
+            short: 'Daftar',
+            icon: isUnverifiedPasien ? Lock : Plus,
+            locked: isUnverifiedPasien,
+          },
+          { to: '/profil', end: false, label: 'Akun Saya', short: 'Akun', icon: User },
+        ];
+      case 'admin_loket':
+        return [
+          { to: '/admin', end: true, label: 'Ringkasan Loket', short: 'Ringkasan', icon: LayoutDashboard },
+          { to: '/admin/antrean', end: false, label: 'Manajemen Antrean', short: 'Antrean', icon: ListOrdered },
+          { to: '/admin/pasien', end: false, label: 'Data Pasien', short: 'Pasien', icon: Users },
+          { to: '/admin/pengguna', end: false, label: 'Peran dan Verifikasi', short: 'Peran', icon: ShieldCheck },
+          { to: '/profil', end: false, label: 'Profil Saya', short: 'Profil', icon: User },
+        ];
+      case 'dokter':
+        return [
+          { to: '/dokter', end: true, label: 'Ruang Periksa', short: 'Periksa', icon: Stethoscope },
+          { to: '/profil', end: false, label: 'Profil Saya', short: 'Profil', icon: User },
+        ];
+      case 'apoteker':
+        return [
+          { to: '/apoteker', end: true, label: 'Farmasi', short: 'Farmasi', icon: Pill },
+          { to: '/profil', end: false, label: 'Profil Saya', short: 'Profil', icon: User },
+        ];
+      default:
+        return [];
+    }
+  });
+
+  const activeIndex = $derived(items.findIndex((it) => !it.locked && isActivePath(it.to, it.end)));
+
+  let navListEl = $state(null);
+  let pill = $state({ x: 0, w: 0, ready: false });
+  let alurOpen = $state(false);
+  let pillRaf = 0;
+
+  function scheduleMeasurePill() {
+    if (pillRaf) cancelAnimationFrame(pillRaf);
+    pillRaf = requestAnimationFrame(() => {
+      pillRaf = 0;
+      if (!navListEl || activeIndex < 0) {
+        if (pill.ready) pill = { ...pill, ready: false };
+        return;
+      }
+      const el = navListEl.querySelectorAll('[data-nav-item]')[activeIndex];
+      if (!el) return;
+      const nextX = el.offsetLeft;
+      const nextW = el.offsetWidth;
+      if (pill.x !== nextX || pill.w !== nextW || !pill.ready) {
+        pill = { x: nextX, w: nextW, ready: true };
+      }
+    });
+  }
+
+  $effect(() => {
+    activeIndex;
+    items;
+    tick().then(scheduleMeasurePill);
+  });
+
+  $effect(() => {
+    if (!navListEl) return;
+    const ro = new ResizeObserver(scheduleMeasurePill);
+    ro.observe(navListEl);
+    document.fonts?.ready?.then(scheduleMeasurePill);
+    return () => {
+      ro.disconnect();
+      if (pillRaf) {
+        cancelAnimationFrame(pillRaf);
+        pillRaf = 0;
+      }
+    };
+  });
+
+  function onWindowKey(e) {
+    if (alurOpen && e.key === 'Escape') alurOpen = false;
+  }
+  function onWindowClick(e) {
+    if (alurOpen && !e.target.closest?.('[data-alur]')) alurOpen = false;
+  }
+  const currentLabel = $derived(
+    activeIndex >= 0 ? items[activeIndex].label : roleLabels[user?.role] || 'MediPath'
+  );
+</script>
+
+<svelte:window onkeydown={onWindowKey} onclick={onWindowClick} />
+
+<a
+  href="#konten-utama"
+  class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-[#072448] focus:text-white focus:text-sm focus:font-semibold"
+>
+  Lewati ke konten utama
+</a>
+
+{#if user}
+  <!-- ===== Navigasi atas (desktop dan tablet landscape) ===== -->
+  <header class="app-nav hidden lg:block sticky top-0 z-40 h-[var(--topbar-h)]">
+    <div class="h-full max-w-7xl mx-auto px-6 flex items-center justify-between gap-4">
+      <a
+        href={homePath}
+        use:link
+        aria-label="MediPath, ke beranda"
+        class="nav-island flex items-center gap-3 h-14 pl-2 pr-5 rounded-full group shrink-0"
+      >
+        <span class="block transition-transform duration-300 ease-spring group-hover:-rotate-[6deg] group-hover:scale-105">
+          <Logo size={38} />
+        </span>
+        <span class="min-w-0 leading-none">
+          <span class="block font-heading font-extrabold text-[1.15rem] tracking-tight text-[#072448]">MediPath</span>
+          <span class="hidden xl:block text-[11px] font-medium text-slate-500 mt-1">Puskesmas Jatirangga</span>
+        </span>
+      </a>
+
+      <nav aria-label="Menu utama" class="nav-island rounded-full p-1.5 min-w-0">
+        <ul bind:this={navListEl} class="relative flex items-center gap-0.5">
+          <li
+            aria-hidden="true"
+            class="nav-pill"
+            style="--x: {pill.x}px; --w: {pill.w}px; opacity: {pill.ready ? 1 : 0};"
+          ></li>
+          {#each items as item (item.to)}
+            {@const Icon = item.icon}
+            <li data-nav-item>
+              {#if item.locked}
+                <button type="button" onclick={blockedDaftar} class="nav-link" title={item.label}>
+                  <Icon class="w-[18px] h-[18px] shrink-0 text-amber-600" />
+                  <span class="2xl:hidden">{item.short}</span>
+                  <span class="hidden 2xl:inline">{item.label}</span>
+                  <span class="hidden 2xl:inline text-[11px] font-bold text-amber-800 bg-amber-100 rounded-full px-2 py-0.5">Terkunci</span>
+                </button>
+              {:else}
+                <a
+                  href={item.to}
+                  use:link
+                  aria-current={isActivePath(item.to, item.end) ? 'page' : undefined}
+                  class="nav-link"
+                >
+                  <Icon class="w-[18px] h-[18px] shrink-0" />
+                  <span class="2xl:hidden">{item.short}</span>
+                  <span class="hidden 2xl:inline">{item.label}</span>
+                </a>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </nav>
+
+      <div class="nav-island flex items-center gap-1.5 h-14 pl-2 pr-2 rounded-full shrink-0">
+        {#if user.role === 'admin_loket'}
+          <div class="relative" data-alur>
+            <button
+              type="button"
+              onclick={() => (alurOpen = !alurOpen)}
+              aria-expanded={alurOpen}
+              aria-haspopup="true"
+              class="h-11 px-3 rounded-full inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-600 hover:text-[#0D4A8C] hover:bg-sky-50/90 transition-colors"
+            >
+              <ListChecks class="w-4 h-4 text-[#0D4A8C]" />
+              <span class="hidden 2xl:inline">Alur</span>
+              <ChevronDown class="w-3.5 h-3.5 transition-transform duration-200 {alurOpen ? 'rotate-180' : ''}" />
+            </button>
+            {#if alurOpen}
+              <div
+                class="absolute right-0 top-[calc(100%+0.75rem)] w-72 rounded-2xl bg-white border border-slate-200/90 ring-1 ring-ink/10 shadow-dock p-4 animate-popover"
+              >
+                <p class="pb-3 text-[11px] font-bold uppercase tracking-[0.16em] text-[#0D4A8C]">Alur pelayanan loket</p>
+                <ol class="space-y-3 text-[13px] text-slate-700 leading-snug">
+                  {#each alurLoketSteps as step, i (step)}
+                    <li class="flex items-start gap-3">
+                      <span class="w-5 h-5 rounded-full bg-gradient-to-br from-[#072448] to-[#0D4A8C] text-white font-mono text-[11px] font-bold flex items-center justify-center shrink-0">{i + 1}</span>
+                      <span>{step}</span>
+                    </li>
+                  {/each}
+                </ol>
+              </div>
+            {/if}
+          </div>
+        {/if}
+
+        <span
+          class="hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-50/90 border border-sky-200/80 text-xs text-[#072448] font-medium"
+        >
+          <Clock class="w-3.5 h-3.5 text-[#0D4A8C]" />
+          <span class="font-mono font-bold tabular-nums">07.30–14.30</span>
+        </span>
+
+        <a
+          href="/profil"
+          use:link
+          title="Detail akun"
+          class="group flex items-center gap-2.5 h-11 pl-1 pr-3 rounded-full hover:bg-sky-50/80 transition-colors"
+        >
+          <span
+            class="w-8 h-8 rounded-full bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white font-heading font-extrabold text-xs ring-2 ring-white shadow-xs flex items-center justify-center shrink-0 transition-transform duration-200 ease-spring group-hover:scale-105"
+          >
+            {initials}
+          </span>
+          <span class="hidden xl:block min-w-0 text-left leading-tight max-w-[10rem]">
+            <span class="block text-[13px] font-bold text-[#072448] truncate">{user.nama_lengkap}</span>
+            <span class="block text-[11px] text-slate-500 truncate">
+              {roleLabels[user.role]}{user.poli ? `, ${user.poli}` : ''}
+            </span>
+          </span>
+        </a>
+
+        <button
+          type="button"
+          onclick={handleLogout}
+          aria-label="Keluar dari akun"
+          title="Keluar"
+          class="w-11 h-11 shrink-0 rounded-full text-slate-500 hover:text-rose-600 hover:bg-rose-50 active:scale-95 flex items-center justify-center transition-colors"
+        >
+          <LogOut class="w-[18px] h-[18px]" />
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===== Bilah atas: ponsel dan tablet portrait ===== -->
+  <header class="app-topbar lg:hidden sticky top-0 z-30 h-[var(--topbar-h)]">
+    <div class="h-full px-4 flex items-center justify-between gap-3">
+      <a href={homePath} use:link aria-label="MediPath, ke beranda" class="flex items-center gap-3 min-w-0">
+        <Logo size={36} />
+        <span class="min-w-0 leading-none">
+          <span class="block text-[11px] font-bold uppercase tracking-[0.16em] text-[#0D4A8C]">MediPath</span>
+          <span class="block font-heading font-bold text-base text-[#072448] truncate mt-1">{currentLabel}</span>
+        </span>
+      </a>
+
+      <div class="flex items-center gap-1.5">
+        <a
+          href="/profil"
+          use:link
+          aria-label="Detail akun {user.nama_lengkap}"
+          class="w-11 h-11 rounded-full bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white font-heading font-extrabold text-xs ring-2 ring-white flex items-center justify-center shadow-xs"
+        >
+          {initials}
+        </a>
+        <button
+          type="button"
+          onclick={handleLogout}
+          aria-label="Keluar dari akun"
+          class="w-11 h-11 rounded-full text-slate-500 hover:text-rose-600 hover:bg-rose-50 active:scale-95 flex items-center justify-center transition-colors"
+        >
+          <LogOut class="w-[18px] h-[18px]" />
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===== Dok bawah: ponsel dan tablet ===== -->
+  {#if items.length > 1}
+    <nav
+      aria-label="Menu cepat"
+      class="lg:hidden fixed z-40 inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] mx-auto max-w-md"
+    >
+      <ul
+        class="dock relative grid p-1.5 rounded-[1.6rem]"
+        style="grid-template-columns: repeat({items.length}, minmax(0, 1fr));"
+      >
+        <li
+          aria-hidden="true"
+          class="dock-pill absolute top-1.5 bottom-1.5 left-1.5 rounded-[1.2rem]"
+          style="width: calc((100% - 0.75rem) / {items.length}); transform: translate3d({Math.max(activeIndex, 0) * 100}%, 0, 0); opacity: {activeIndex >= 0 ? 1 : 0}; transition: transform 0.4s cubic-bezier(0.34, 1.3, 0.64, 1), opacity 0.2s ease;"
+        ></li>
+
+        {#each items as item, i (item.to)}
+          {@const Icon = item.icon}
+          <li class="min-w-0">
+            {#if item.locked}
+              <button type="button" onclick={blockedDaftar} class="dock-item w-full !text-amber-600">
+                <Icon class="w-5 h-5" />
+                <span>{item.short}</span>
+              </button>
+            {:else}
+              <a
+                href={item.to}
+                use:link
+                aria-current={i === activeIndex ? 'page' : undefined}
+                class="dock-item w-full"
+              >
+                <Icon class="w-5 h-5" />
+                <span>{item.short}</span>
+              </a>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </nav>
+  {/if}
+{/if}

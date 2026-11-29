@@ -1,0 +1,1359 @@
+<script>
+  import StatCard from '../../components/StatCard.svelte';
+  import EmptyState from '../../components/EmptyState.svelte';
+  import { untrack } from 'svelte';
+  import { mulaiPolling } from '../../lib/polling.js';
+  import {
+    Pill,
+    Plus,
+    Trash2,
+    CheckCircle2,
+    RefreshCw,
+    User,
+    Activity,
+    FileText,
+    History,
+    AlertCircle,
+    AlertTriangle,
+    Save,
+    Send,
+    Lock,
+    Stethoscope,
+    Clock,
+    ChevronRight,
+    ExternalLink,
+    Sparkles,
+  } from '@lucide/svelte';
+  import api from '../../lib/api.js';
+  import { auth } from '../../lib/auth.svelte.js';
+  import { toast } from '../../lib/toast.svelte.js';
+  import { scrollToEl, scrollBoxTo } from '../../lib/scroll.js';
+  import StatusBadge from '../../components/StatusBadge.svelte';
+
+  const DEFAULT_CATATAN_RESEP_LUAR = 'Stok obat puskesmas kosong/menipis, mohon ditebus di apotek luar';
+  const SENT_RESEP_STORAGE_KEY = 'medipath_sent_resep_meta';
+
+  const quickPemeriksaanChips = [
+    'Keadaan umum baik, kesadaran compos mentis',
+    'Tampak sakit ringan, mukosa faring hiperemis',
+    'Nyeri tekan lokal (+), pembengkakan ringan',
+  ];
+
+  const quickAturanPakaiChips = [
+    '3 x 1 sesudah makan',
+    '2 x 1 sesudah makan',
+    '3 x 1 bila demam/nyeri',
+  ];
+
+  const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
+
+  function loadSentResepMap() {
+    try {
+      const raw = sessionStorage.getItem(SENT_RESEP_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  const user = $derived(auth.user);
+
+  let antreanPoli = $state([]);
+  let obatList = $state([]);
+  let selectedPasien = $state(null);
+  let patientSwitching = $state(false);
+  let riwayatKlinis = $state([]);
+  let loading = $state(true);
+
+  let savingRm = $state(false);
+  let sendingResep = $state(false);
+
+  let savedRekamMedisId = $state(null);
+  let rmFeedback = $state('');
+  let resepFeedback = $state('');
+  let apiError = $state('');
+  let stokAlert = $state(null);
+  let sentResepMap = $state(loadSentResepMap());
+
+  // Elemen untuk independent smooth scrolling antara sidebar kiri & panel kanan
+  let rightPaneEl = $state(null);
+  let tahap1El = $state(null);
+  let tahap2El = $state(null);
+  let riwayatEl = $state(null);
+
+  let pemeriksaan = $state({
+    tekanan_darah: '',
+    suhu_tubuh: '',
+    berat_badan: '',
+    hasil_pemeriksaan: '',
+    diagnosis: '',
+    catatan_resep_luar: '',
+  });
+
+  let resepItems = $state([]);
+
+  function syncCatatanResepLuar(items, currentCatatan) {
+    const adaResepLuar = items.some((it) => toBool(it.is_resep_luar));
+    const trimmed = (currentCatatan || '').trim();
+
+    if (adaResepLuar && !trimmed) {
+      return DEFAULT_CATATAN_RESEP_LUAR;
+    }
+    if (!adaResepLuar && trimmed === DEFAULT_CATATAN_RESEP_LUAR) {
+      return '';
+    }
+    return currentCatatan;
+  }
+
+  function applyPatientData(pasien) {
+    selectedPasien = pasien || null;
+    savedRekamMedisId = pasien?.id_rekam_medis || null;
+    rmFeedback = '';
+    resepFeedback = '';
+    stokAlert = null;
+
+    let td = '';
+    let suhu = '';
+    let bb = '';
+    let hasilText = pasien?.hasil_pemeriksaan || '';
+
+    const vitalMatch = hasilText.match(
+      /^\[TD:\s*(.*?)\s*mmHg\s*\|\s*Suhu:\s*(.*?)\s*°C\s*\|\s*BB:\s*(.*?)\s*kg\]\n?([\s\S]*)$/
+    );
+    if (vitalMatch) {
+      td = vitalMatch[1] === '-' ? '' : vitalMatch[1];
+      suhu = vitalMatch[2] === '-' ? '' : vitalMatch[2];
+      bb = vitalMatch[3] === '-' ? '' : vitalMatch[3];
+      hasilText = vitalMatch[4] || '';
+    }
+
+    pemeriksaan = {
+      tekanan_darah: td,
+      suhu_tubuh: suhu,
+      berat_badan: bb,
+      hasil_pemeriksaan: hasilText,
+      diagnosis: pasien?.diagnosis || '',
+      catatan_resep_luar: pasien?.catatan_resep_luar || '',
+    };
+    resepItems = [];
+  }
+
+  function selectPatient(pasien, animate = true) {
+    const isDifferent = pasien && selectedPasien?.id_pendaftaran !== pasien.id_pendaftaran;
+
+    const resetOrScrollRightPane = () => {
+      const pane = rightPaneEl;
+      if (!pane) return;
+      if (window.innerWidth >= 1024) {
+        scrollBoxTo(pane, 0);
+      } else if (animate) {
+        scrollToEl(pane, { offset: -80 });
+      }
+    };
+
+    if (animate && isDifferent) {
+      patientSwitching = true;
+      setTimeout(() => {
+        applyPatientData(pasien);
+        resetOrScrollRightPane();
+        requestAnimationFrame(() => {
+          patientSwitching = false;
+        });
+      }, 130);
+    } else {
+      applyPatientData(pasien);
+      if (isDifferent) resetOrScrollRightPane();
+    }
+  }
+
+  function handleAppendHasilChip(text) {
+    const current = pemeriksaan.hasil_pemeriksaan.trim();
+    if (!current) {
+      pemeriksaan.hasil_pemeriksaan = text;
+      return;
+    }
+    if (current.toLowerCase().includes(text.toLowerCase())) return;
+    pemeriksaan.hasil_pemeriksaan = `${current}. ${text}`;
+  }
+
+  // Smooth scroll khusus di dalam panel kanan tanpa menggeser sidebar kiri
+  function scrollToSection(target) {
+    const container = rightPaneEl;
+    if (!target) return;
+
+    if (container && window.innerWidth >= 1024) {
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const targetScrollTop = targetRect.top - containerRect.top + container.scrollTop - 12;
+
+      scrollBoxTo(container, targetScrollTop);
+    } else {
+      scrollToEl(target, { offset: -80 });
+    }
+  }
+
+  async function loadWorkspaceData(preserveSelection = true, silent = false) {
+    if (!silent) {
+      loading = true;
+      apiError = '';
+    }
+    try {
+      const [antreanRes, obatRes] = await Promise.all([
+        api.get('/rekam-medis/antrean-poli'),
+        api.get('/resep/stok-obat'),
+      ]);
+
+      const listAntrean = Array.isArray(antreanRes.data) ? antreanRes.data : [];
+      const listObat = Array.isArray(obatRes.data) ? obatRes.data : [];
+
+      antreanPoli = listAntrean;
+      obatList = listObat;
+
+      const currentSelected = selectedPasien;
+      if (listAntrean.length > 0) {
+        if (!preserveSelection || !currentSelected) {
+          const aktif =
+            listAntrean.find((p) => ['Diperiksa', 'Dipanggil', 'Menunggu'].includes(p.status_antrean)) ||
+            listAntrean[0];
+          selectPatient(aktif, false);
+        } else {
+          const refreshed = listAntrean.find((p) => p.id_pendaftaran === currentSelected.id_pendaftaran);
+          if (refreshed) {
+            selectedPasien = refreshed;
+          } else {
+            selectPatient(listAntrean[0], false);
+          }
+        }
+      } else {
+        selectedPasien = null;
+      }
+    } catch (err) {
+      if (!silent) {
+        apiError = err.response?.data?.message || 'Gagal memuat data poliklinik.';
+      }
+    } finally {
+      if (!silent) loading = false;
+    }
+  }
+
+  $effect(() => {
+    untrack(() => loadWorkspaceData(false, false));
+    return mulaiPolling(() => loadWorkspaceData(true, true));
+  });
+
+  const idPasienTerpilih = $derived(selectedPasien?.id_pasien);
+
+  $effect(() => {
+    const idPasien = idPasienTerpilih;
+    if (!idPasien) {
+      riwayatKlinis = [];
+      return;
+    }
+    let active = true;
+    api
+      .get(`/rekam-medis/riwayat/${idPasien}`)
+      .then((res) => {
+        if (active) riwayatKlinis = Array.isArray(res.data) ? res.data : [];
+      })
+      .catch(() => {
+        if (active) riwayatKlinis = [];
+      });
+    return () => {
+      active = false;
+    };
+  });
+
+  // TAHAP 1 (MOD-03): Simpan Catatan Pemeriksaan & Rekam Medis
+  async function handleSimpanRekamMedis(e) {
+    e.preventDefault();
+    if (!selectedPasien) return;
+    rmFeedback = '';
+
+    if (!pemeriksaan.hasil_pemeriksaan.trim() || !pemeriksaan.diagnosis.trim()) {
+      toast.warning(
+        'Hasil pemeriksaan dan diagnosis dokter wajib diisi sebelum disimpan.',
+        'Data Pemeriksaan Belum Lengkap'
+      );
+      return;
+    }
+
+    const vitalPrefix = `[TD: ${pemeriksaan.tekanan_darah.trim() || '-'} mmHg | Suhu: ${
+      pemeriksaan.suhu_tubuh.trim() || '-'
+    } °C | BB: ${pemeriksaan.berat_badan.trim() || '-'} kg]`;
+    const rawHasil = pemeriksaan.hasil_pemeriksaan.trim();
+    const hasilFinal = rawHasil.startsWith('[TD:') ? rawHasil : `${vitalPrefix}\n${rawHasil}`;
+
+    savingRm = true;
+    try {
+      const res = await api.post('/rekam-medis/simpan', {
+        id_pendaftaran: selectedPasien.id_pendaftaran,
+        keluhan_utama: selectedPasien.keluhan_awal || '-',
+        hasil_pemeriksaan: hasilFinal,
+        diagnosis: pemeriksaan.diagnosis.trim(),
+      });
+
+      const idRm = res.data?.id_rekam_medis;
+      const msg =
+        res.data?.message ||
+        'Catatan pemeriksaan klinis berhasil disimpan. Lanjutkan menyusun resep digital di bawah.';
+      savedRekamMedisId = idRm;
+      rmFeedback = msg;
+      toast.success(msg, 'Rekam Medis Tersimpan');
+      await loadWorkspaceData(true, true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Gagal menyimpan catatan rekam medis.');
+    } finally {
+      savingRm = false;
+    }
+  }
+
+  // TAHAP 2 (MOD-04): Tambah Item Obat
+  function handleAddObatItem() {
+    if (obatList.length === 0) {
+      toast.warning(
+        'Daftar obat apotek belum tersedia. Segarkan halaman terlebih dahulu.',
+        'Data Obat Kosong'
+      );
+      return;
+    }
+
+    const defaultObat = obatList.find((o) => Number(o.stok_tersedia) > 0) || obatList[0];
+    stokAlert = null;
+    resepFeedback = '';
+
+    resepItems = [
+      ...resepItems,
+      {
+        id_obat: defaultObat ? String(defaultObat.id_obat) : '',
+        nama_obat: defaultObat ? defaultObat.nama_obat : '',
+        jumlah: 10,
+        aturan_pakai: '3 x 1 sesudah makan',
+        is_resep_luar: false,
+      },
+    ];
+  }
+
+  function handleChangeObatItem(index, field, value) {
+    stokAlert = null;
+    resepFeedback = '';
+
+    const nextItems = resepItems.map((item, idx) => {
+      if (idx !== index) return item;
+      if (field === 'id_obat') {
+        const found = obatList.find((o) => String(o.id_obat) === String(value));
+        return {
+          ...item,
+          id_obat: String(value),
+          nama_obat: found ? found.nama_obat : item.nama_obat,
+        };
+      }
+      if (field === 'is_resep_luar') {
+        return { ...item, is_resep_luar: toBool(value) };
+      }
+      return { ...item, [field]: value };
+    });
+
+    resepItems = nextItems;
+
+    if (field === 'is_resep_luar') {
+      pemeriksaan.catatan_resep_luar = syncCatatanResepLuar(nextItems, pemeriksaan.catatan_resep_luar);
+    }
+  }
+
+  function handleRemoveObatItem(index) {
+    stokAlert = null;
+    const nextItems = resepItems.filter((_, idx) => idx !== index);
+    resepItems = nextItems;
+    pemeriksaan.catatan_resep_luar = syncCatatanResepLuar(nextItems, pemeriksaan.catatan_resep_luar);
+  }
+
+  async function handleKirimResepDigital(e) {
+    e.preventDefault();
+    if (!selectedPasien) return;
+    stokAlert = null;
+    resepFeedback = '';
+
+    if (!savedRekamMedisId) {
+      toast.warning(
+        'Simpan catatan pemeriksaan dan diagnosis terlebih dahulu pada Tahap 1.',
+        'Tahap 1 Belum Selesai'
+      );
+      return;
+    }
+    if (resepItems.length === 0) {
+      toast.warning('Tambahkan minimal satu jenis obat ke dalam resep digital.', 'Resep Masih Kosong');
+      return;
+    }
+
+    const isSemuaResepLuar = resepItems.every((it) => toBool(it.is_resep_luar));
+    const adaResepLuar = resepItems.some((it) => toBool(it.is_resep_luar));
+    const catatanFinal = adaResepLuar
+      ? pemeriksaan.catatan_resep_luar.trim() || DEFAULT_CATATAN_RESEP_LUAR
+      : pemeriksaan.catatan_resep_luar.trim() || null;
+
+    sendingResep = true;
+    try {
+      const res = await api.post('/resep/kirim', {
+        id_rekam_medis: savedRekamMedisId,
+        id_pendaftaran: selectedPasien.id_pendaftaran,
+        catatan_resep_luar: catatanFinal,
+        items: resepItems.map((it) => ({
+          id_obat: Number(it.id_obat),
+          jumlah: Number(it.jumlah),
+          aturan_pakai: it.aturan_pakai.trim() || '3 x 1 sesudah makan',
+          is_resep_luar: toBool(it.is_resep_luar),
+        })),
+      });
+
+      const updatedMeta = {
+        ...sentResepMap,
+        [selectedPasien.id_pendaftaran]: {
+          isSemuaResepLuar,
+          adaResepLuar,
+          catatan_resep_luar: catatanFinal || '',
+        },
+      };
+      sentResepMap = updatedMeta;
+      try {
+        sessionStorage.setItem(SENT_RESEP_STORAGE_KEY, JSON.stringify(updatedMeta));
+      } catch {
+        // Abaikan jika storage penuh
+      }
+
+      const msg = isSemuaResepLuar
+        ? 'Resep luar berhasil dicatat dan salinan resep diteruskan ke Apotek.'
+        : adaResepLuar
+          ? 'Resep dikirim: obat tersedia diproses Unit Farmasi dan item Resep Luar dicatat.'
+          : res.data?.message ||
+            'Resep digital berhasil dikirim ke Apotek dan status pasien diperbarui menjadi Selesai.';
+
+      resepFeedback = msg;
+      resepItems = [];
+      toast.success(msg, isSemuaResepLuar ? 'Resep Luar Tercatat' : 'Resep Digital Terkirim');
+      await loadWorkspaceData(false, true);
+    } catch (err) {
+      const errData = err.response?.data;
+      if (errData?.code === 'STOK_TIDAK_MENCUKUPI') {
+        stokAlert = {
+          message: errData.message,
+          details: Array.isArray(errData.details) ? errData.details : [],
+        };
+        toast.warning(errData.message, 'Stok Obat Apotek Tidak Mencukupi');
+      } else {
+        toast.error(errData?.message || 'Gagal mengirim resep digital ke apotek.');
+      }
+    } finally {
+      sendingResep = false;
+    }
+  }
+
+  const safeAntreanPoli = $derived(Array.isArray(antreanPoli) ? antreanPoli : []);
+  const antreanAktif = $derived(safeAntreanPoli.filter((p) => p.status_antrean !== 'Selesai'));
+  const antreanSelesai = $derived(safeAntreanPoli.filter((p) => p.status_antrean === 'Selesai'));
+  const sudahKirimResep = $derived(Boolean(selectedPasien?.id_resep));
+  const resepMeta = $derived(selectedPasien ? sentResepMap[selectedPasien.id_pendaftaran] || {} : {});
+
+  const isResepTerkirimSemuaLuar = $derived(
+    selectedPasien?.is_semua_resep_luar !== undefined && selectedPasien?.is_semua_resep_luar !== null
+      ? toBool(selectedPasien.is_semua_resep_luar)
+      : toBool(resepMeta.isSemuaResepLuar)
+  );
+
+  const isResepTerkirimAdaLuar = $derived(
+    selectedPasien?.ada_resep_luar !== undefined && selectedPasien?.ada_resep_luar !== null
+      ? toBool(selectedPasien.ada_resep_luar)
+      : toBool(resepMeta.adaResepLuar)
+  );
+
+  const catatanResepTersimpan = $derived(
+    selectedPasien?.catatan_resep_luar || resepMeta.catatan_resep_luar || ''
+  );
+
+  function pasienSelesaiSemuaLuar(pasien) {
+    const meta = sentResepMap[pasien.id_pendaftaran] || {};
+    return pasien.is_semua_resep_luar !== undefined && pasien.is_semua_resep_luar !== null
+      ? toBool(pasien.is_semua_resep_luar)
+      : toBool(meta.isSemuaResepLuar);
+  }
+
+  function formatTanggal(val) {
+    return val
+      ? new Date(val).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+      : '-';
+  }
+</script>
+
+<div class="min-h-screen lg:min-h-0 lg:h-[calc(100dvh-var(--topbar-h))] lg:overflow-hidden bg-clinical-grid flex flex-col">
+
+  <main id="konten-utama" tabindex="-1"
+    class="flex-1 lg:min-h-0 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-4 lg:pb-5 flex flex-col gap-4"
+  >
+    <!-- Header Atas Workspace Dokter -->
+    <div
+      class="shrink-0 bg-white/95 border border-slate-200/90 rounded-2xl px-4 sm:px-5 py-3.5 shadow-card flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+    >
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-tealMed">
+            <Activity class="w-3.5 h-3.5 animate-pulse" />
+            <span>Ruang Pemeriksaan • {user?.poli || 'Poli Umum'}</span>
+          </span>
+          <span class="inline-flex items-center gap-2 px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-semibold text-muted">
+            <span class="live-dot shrink-0"></span>
+            <span>Tersinkron tiap 3 detik</span>
+          </span>
+        </div>
+        <h1 class="font-heading text-lg sm:text-xl font-bold text-ink mt-0.5">
+          Workspace Pemeriksaan & Resep Digital
+        </h1>
+      </div>
+
+      <button
+        type="button"
+        onclick={() => loadWorkspaceData(true, false)}
+        disabled={loading}
+        class="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-tealMed/50 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] shadow-2xs self-start sm:self-center transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      >
+        <RefreshCw class="w-4 h-4 text-tealMed {loading ? 'animate-spin' : ''}" />
+        <span>Perbarui Antrean Poli</span>
+      </button>
+    </div>
+
+    {#if apiError}
+      <div
+        class="shrink-0 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm flex items-center gap-2.5"
+      >
+        <AlertCircle class="w-4 h-4 text-rose-600 shrink-0" />
+        <span>{apiError}</span>
+      </div>
+    {/if}
+
+    {#if loading && safeAntreanPoli.length === 0}
+      <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div
+          class="lg:col-span-4 bg-white border border-slate-200/90 rounded-3xl p-6 space-y-3 animate-pulse"
+        >
+          <div class="h-5 w-40 bg-slate-200 rounded-lg"></div>
+          <div class="h-20 bg-slate-100 rounded-2xl"></div>
+          <div class="h-20 bg-slate-100 rounded-2xl"></div>
+        </div>
+        <div
+          class="lg:col-span-8 bg-white border border-slate-200/90 rounded-3xl p-6 space-y-4 animate-pulse"
+        >
+          <div class="h-28 bg-slate-200 rounded-2xl"></div>
+          <div class="h-44 bg-slate-100 rounded-2xl"></div>
+          <div class="h-36 bg-slate-100 rounded-2xl"></div>
+        </div>
+      </div>
+    {:else}
+      <div class="flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <!-- SIDEBAR KIRI: Area Scroll Terpisah -->
+        <aside
+          aria-label="Daftar Antrean & Navigasi Pemeriksaan"
+          class="lg:col-span-4 lg:h-full lg:overflow-y-auto lg:pr-1.5 scroll-smooth space-y-4 pb-2 lg:pb-6"
+        >
+          <!-- Kartu Ringkasan Status Antrean Poli -->
+          <div class="bg-white border border-slate-200/90 rounded-3xl p-3 shadow-card grid grid-cols-3 gap-2">
+            <div class="transition-transform duration-200 hover:-translate-y-0.5">
+              <StatCard
+                compact
+                tone="amber"
+                label="Menunggu"
+                value={antreanAktif.filter((p) => p.status_antrean === 'Menunggu').length}
+              />
+            </div>
+            <div class="transition-transform duration-200 hover:-translate-y-0.5">
+              <StatCard
+                compact
+                tone="aqua"
+                label="Diperiksa"
+                value={antreanAktif.filter((p) => ['Dipanggil', 'Diperiksa'].includes(p.status_antrean)).length}
+              />
+            </div>
+            <div class="transition-transform duration-200 hover:-translate-y-0.5">
+              <StatCard compact tone="emerald" label="Selesai" value={antreanSelesai.length} />
+            </div>
+          </div>
+
+          <!-- Daftar Pasien Menunggu / Diperiksa -->
+          <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between bg-slate-50/60">
+              <div class="flex items-center gap-2">
+                <Stethoscope class="w-4 h-4 text-tealMed" />
+                <h2 class="font-heading font-bold text-sm sm:text-base text-ink">Menunggu / Diperiksa</h2>
+              </div>
+              <span
+                class="px-2.5 py-0.5 rounded-full bg-tealMed-light border border-teal-200 text-tealMed font-mono text-xs font-bold shrink-0"
+              >
+                {antreanAktif.length}
+              </span>
+            </div>
+
+            {#if antreanAktif.length === 0}
+              <div class="p-3">
+                <EmptyState
+                  compact
+                  icon={Clock}
+                  title="Antrean aktif kosong"
+                  desc="Belum ada pasien menunggu di {user?.poli || 'Poli Umum'}."
+                />
+              </div>
+            {:else}
+              <div class="p-2.5 space-y-2">
+                {#each antreanAktif as pasien (pasien.id_pendaftaran)}
+                  {@const isSelected = selectedPasien?.id_pendaftaran === pasien.id_pendaftaran}
+                  <button
+                    type="button"
+                    onclick={() => selectPatient(pasien)}
+                    class="group w-full text-left p-3.5 rounded-2xl border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.985] {isSelected
+                      ? 'bg-tealMed-light/90 border-tealMed shadow-xs ring-2 ring-tealMed/15'
+                      : 'bg-white border-slate-200/80 hover:border-teal-300 hover:bg-slate-50/80 hover:-translate-y-0.5'}"
+                  >
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                      <span
+                        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border font-mono font-bold text-xs shrink-0 whitespace-nowrap transition-colors {isSelected
+                          ? 'bg-tealMed text-white border-tealMed shadow-2xs'
+                          : 'bg-teal-50/80 border-teal-200 text-tealMed group-hover:bg-tealMed group-hover:text-white group-hover:border-tealMed'}"
+                      >
+                        {#if isSelected}
+                          <span class="w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping"></span>
+                        {/if}
+                        <span>{pasien.no_antrean}</span>
+                      </span>
+                      <StatusBadge status={pasien.status_antrean} />
+                    </div>
+
+                    <p class="font-heading font-bold text-sm text-ink leading-snug break-words">
+                      {pasien.nama_lengkap}
+                    </p>
+                    <p class="text-xs text-slate-600 line-clamp-2 mt-1 leading-relaxed">
+                      {pasien.keluhan_awal}
+                    </p>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+
+          <!-- Daftar Pasien Selesai Diperiksa -->
+          {#if antreanSelesai.length > 0}
+            <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
+              <div
+                class="px-5 py-3 border-b border-slate-200/80 flex items-center justify-between bg-emerald-50/50"
+              >
+                <div class="flex items-center gap-2">
+                  <CheckCircle2 class="w-3.5 h-3.5 text-emeraldMed" />
+                  <h2 class="font-heading font-bold text-xs uppercase tracking-wider text-emerald-900">
+                    Selesai Diperiksa
+                  </h2>
+                </div>
+                <span
+                  class="px-2 py-0.5 rounded-full bg-emerald-100/80 text-emerald-800 font-mono text-xs font-bold shrink-0"
+                >
+                  {antreanSelesai.length}
+                </span>
+              </div>
+
+              <div class="p-2.5 space-y-1.5">
+                {#each antreanSelesai as pasien (pasien.id_pendaftaran)}
+                  {@const isSelected = selectedPasien?.id_pendaftaran === pasien.id_pendaftaran}
+                  {@const pasienSemuaLuar = pasienSelesaiSemuaLuar(pasien)}
+                  <button
+                    type="button"
+                    onclick={() => selectPatient(pasien)}
+                    class="w-full text-left p-3 rounded-2xl border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.985] {isSelected
+                      ? 'bg-emerald-50/90 border-emeraldMed shadow-2xs ring-2 ring-emerald-500/15'
+                      : 'bg-white border-slate-200/70 hover:bg-slate-50 hover:border-slate-300 hover:-translate-y-0.5'}"
+                  >
+                    <div class="flex items-center justify-between gap-2 mb-1">
+                      <span
+                        class="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono font-bold text-[11px] text-slate-700 shrink-0 whitespace-nowrap"
+                      >
+                        {pasien.no_antrean}
+                      </span>
+                      <StatusBadge status="Selesai" />
+                    </div>
+                    <p class="font-semibold text-xs text-ink leading-snug break-words">
+                      {pasien.nama_lengkap}
+                    </p>
+                    <p class="text-[11px] text-muted truncate mt-0.5">
+                      {pasien.id_resep
+                        ? pasienSemuaLuar
+                          ? 'Resep Luar (Salinan)'
+                          : `Resep: ${pasien.status_penyiapan || 'Sedang Disiapkan'}`
+                        : 'Selesai diperiksa'}
+                    </p>
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
+          <!-- Navigasi Cepat Tahap Pemeriksaan -->
+          {#if selectedPasien}
+            <div class="bg-white border border-slate-200/90 rounded-3xl p-4 shadow-card space-y-2">
+              <p class="px-1 text-[11px] font-bold uppercase tracking-wider text-muted">
+                Navigasi Panel Pemeriksaan
+              </p>
+
+              <button
+                type="button"
+                onclick={() => scrollToSection(tahap1El)}
+                class="group w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl bg-tealMed-light/60 hover:bg-tealMed-light border border-teal-200/80 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span
+                    class="w-7 h-7 rounded-xl bg-tealMed text-white flex items-center justify-center shrink-0 shadow-2xs"
+                  >
+                    <FileText class="w-3.5 h-3.5" />
+                  </span>
+                  <div class="min-w-0">
+                    <p class="text-xs font-bold text-ink truncate">1. Pemeriksaan & Rekam Medis</p>
+                    <p class="text-[10px] text-tealMed font-semibold">
+                      {savedRekamMedisId ? 'Sudah tersimpan ✓' : 'Perlu diisi'}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight class="w-4 h-4 text-tealMed shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+              </button>
+
+              <button
+                type="button"
+                onclick={() => scrollToSection(tahap2El)}
+                class="group w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl bg-sky-50/70 hover:bg-sky-100/70 border border-sky-200/80 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span
+                    class="w-7 h-7 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-2xs"
+                  >
+                    <Pill class="w-3.5 h-3.5" />
+                  </span>
+                  <div class="min-w-0">
+                    <p class="text-xs font-bold text-ink truncate">2. Resep Digital & Stok</p>
+                    <p class="text-[10px] text-sky-700 font-semibold">
+                      {sudahKirimResep ? 'Resep terkirim ✓' : savedRekamMedisId ? 'Siap disusun' : 'Menunggu Tahap 1'}
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight class="w-4 h-4 text-sky-600 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+              </button>
+
+              <button
+                type="button"
+                onclick={() => scrollToSection(riwayatEl)}
+                class="group w-full flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-2xl bg-amber-50/70 hover:bg-amber-100/70 border border-amber-200/80 text-left transition-all duration-200 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98]"
+              >
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span
+                    class="w-7 h-7 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-2xs"
+                  >
+                    <History class="w-3.5 h-3.5" />
+                  </span>
+                  <div class="min-w-0">
+                    <p class="text-xs font-bold text-ink truncate">3. Riwayat Klinis ({riwayatKlinis.length})</p>
+                    <p class="text-[10px] text-amber-800 font-semibold">Kunjungan sebelumnya</p>
+                  </div>
+                </div>
+                <ChevronRight class="w-4 h-4 text-amber-700 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+              </button>
+            </div>
+          {/if}
+        </aside>
+
+        <!-- PANEL KANAN: Area Scroll Terpisah -->
+        <section
+          bind:this={rightPaneEl}
+          aria-label="Formulir Pemeriksaan Medis & Resep Digital"
+          class="relative lg:col-span-8 lg:h-full lg:overflow-y-auto lg:pr-1.5 scroll-smooth space-y-5 pb-10 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] {patientSwitching
+            ? 'opacity-65 translate-y-1.5 scale-[0.995]'
+            : 'opacity-100 translate-y-0 scale-100'}"
+        >
+          {#if !selectedPasien}
+            <div class="lg:h-full flex">
+              <div class="flex-1 flex">
+                <EmptyState
+                  title="Belum ada pasien dipilih"
+                  desc="Pilih pasien dari daftar antrean poliklinik di sebelah kiri untuk mulai mencatat pemeriksaan medis dan menyusun resep digital."
+                  icon={Stethoscope}
+                />
+              </div>
+            </div>
+          {:else}
+            <!-- Header Identitas Pasien dengan Efek Denyut Jantung (ECG Waveform) -->
+            <div
+              class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0c3c68] via-[#1363df] to-[#0a3258] text-white p-5 sm:p-6 shadow-card border border-sky-400/20"
+            >
+              <!-- Cahaya halus & gelombang ECG denyut jantung seperti pada halaman pasien -->
+              <div
+                aria-hidden="true"
+                class="pointer-events-none absolute -right-12 -top-12 w-48 h-48 rounded-full bg-sky-300/15 blur-2xl"
+              ></div>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 600 120"
+                fill="none"
+                preserveAspectRatio="none"
+                class="pointer-events-none absolute inset-y-0 right-0 w-full sm:w-3/4 h-full opacity-25"
+              >
+                <path
+                  d="M0 72 L150 72 L175 72 L190 48 L205 94 L222 22 L240 104 L256 60 L272 72 L370 72 L390 54 L405 88 L420 30 L436 96 L450 64 L465 72 L600 72"
+                  stroke="url(#ecgDoctorGrad)"
+                  stroke-width="2.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="ecg-pulse-line"
+                />
+                <defs>
+                  <linearGradient id="ecgDoctorGrad" x1="0" y1="0" x2="600" y2="0" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.1" />
+                    <stop offset="45%" stop-color="#7dd3fc" stop-opacity="0.95" />
+                    <stop offset="80%" stop-color="#fde047" stop-opacity="0.9" />
+                    <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.15" />
+                  </linearGradient>
+                </defs>
+              </svg>
+
+              <div class="relative z-10 flex flex-col gap-4">
+                <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                  <div class="flex items-start gap-3.5 min-w-0">
+                    <div
+                      class="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0 shadow-xs"
+                    >
+                      <User class="w-6 h-6 text-sky-100" />
+                    </div>
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span
+                          class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/15 border border-white/25 font-mono text-xs font-extrabold tracking-wide text-amber-300 shrink-0 whitespace-nowrap"
+                        >
+                          <Activity class="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                          <span>{selectedPasien.no_antrean}</span>
+                        </span>
+                        <span class="text-[11px] font-mono text-sky-100/90 bg-black/15 px-2 py-0.5 rounded-md">
+                          NIK: {selectedPasien.nik || '-'}
+                        </span>
+                      </div>
+                      <h2 class="font-heading text-lg sm:text-xl font-bold text-white mt-1.5 leading-snug break-words">
+                        {selectedPasien.nama_lengkap}
+                      </h2>
+                    </div>
+                  </div>
+
+                  <div class="self-start shrink-0">
+                    <StatusBadge status={selectedPasien.status_antrean} />
+                  </div>
+                </div>
+
+                <!-- Kotak Keluhan Awal Pasien -->
+                <div
+                  class="rounded-2xl bg-white/12 border border-white/20 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                >
+                  <p class="text-xs text-sky-50 leading-relaxed">
+                    <span class="font-semibold text-sky-200">Keluhan Awal:</span>
+                    <strong class="text-white ml-1">{selectedPasien.keluhan_awal}</strong>
+                  </p>
+                  <span class="text-[11px] font-semibold text-amber-200 shrink-0">
+                    {user?.poli || 'Poliklinik'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAHAP 1: MOD-03 PEMERIKSAAN KLINIS & REKAM MEDIS -->
+            <form
+              bind:this={tahap1El}
+              onsubmit={handleSimpanRekamMedis}
+              class="scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-6 shadow-card space-y-5 transition-shadow duration-200 hover:shadow-md"
+            >
+              <div
+                class="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-slate-100"
+              >
+                <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-tealMed">
+                  <span class="w-6 h-6 rounded-lg bg-tealMed-light border border-teal-200 flex items-center justify-center">
+                    <FileText class="w-3.5 h-3.5 text-tealMed" />
+                  </span>
+                  <span>Tahap 1 • Catatan Pemeriksaan & Rekam Medis (MOD-03)</span>
+                </div>
+                {#if savedRekamMedisId}
+                  <span
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emeraldMed text-[11px] font-bold"
+                  >
+                    <CheckCircle2 class="w-3.5 h-3.5" />
+                    <span>Rekam Medis Tersimpan</span>
+                  </span>
+                {/if}
+              </div>
+
+              {#if rmFeedback}
+                <div
+                  class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2"
+                >
+                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0" />
+                  <span>{rmFeedback}</span>
+                </div>
+              {/if}
+
+              <div class="space-y-2.5">
+                <div class="flex items-center gap-1.5 text-xs font-semibold text-muted">
+                  <Activity class="w-3.5 h-3.5 text-tealMed" />
+                  <span>Tanda Vital Pasien (Opsional)</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div
+                    class="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
+                  >
+                    <div class="flex items-center justify-between mb-1.5">
+                      <label for="vital-td" class="text-[11px] font-bold text-slate-700">
+                        Tekanan Darah
+                      </label>
+                      <span class="text-[10px] font-mono font-semibold text-tealMed bg-teal-50 px-1.5 py-0.5 rounded">
+                        mmHg
+                      </span>
+                    </div>
+                    <input
+                      id="vital-td"
+                      type="text"
+                      placeholder="120/80"
+                      bind:value={pemeriksaan.tekanan_darah}
+                      class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
+                    />
+                  </div>
+
+                  <div
+                    class="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
+                  >
+                    <div class="flex items-center justify-between mb-1.5">
+                      <label for="vital-suhu" class="text-[11px] font-bold text-slate-700">
+                        Suhu Tubuh
+                      </label>
+                      <span class="text-[10px] font-mono font-semibold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">
+                        °C
+                      </span>
+                    </div>
+                    <input
+                      id="vital-suhu"
+                      type="text"
+                      placeholder="36.5"
+                      bind:value={pemeriksaan.suhu_tubuh}
+                      class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
+                    />
+                  </div>
+
+                  <div
+                    class="p-3.5 rounded-2xl bg-slate-50/80 border border-slate-200/90 transition-all duration-200 hover:border-teal-300 focus-within:-translate-y-0.5 focus-within:bg-white focus-within:border-tealMed focus-within:ring-2 focus-within:ring-tealMed/15"
+                  >
+                    <div class="flex items-center justify-between mb-1.5">
+                      <label for="vital-bb" class="text-[11px] font-bold text-slate-700">
+                        Berat Badan
+                      </label>
+                      <span class="text-[10px] font-mono font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded">
+                        kg
+                      </span>
+                    </div>
+                    <input
+                      id="vital-bb"
+                      type="text"
+                      placeholder="60"
+                      bind:value={pemeriksaan.berat_badan}
+                      class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-sm text-ink placeholder:text-slate-400 focus:outline-none focus:border-tealMed transition-all"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <label for="hasil-pemeriksaan" class="block text-sm font-semibold text-ink">
+                  Hasil Pemeriksaan Fisik & Anamnesis <span class="text-rose-600">*</span>
+                </label>
+                <textarea
+                  id="hasil-pemeriksaan"
+                  rows="3"
+                  required
+                  bind:value={pemeriksaan.hasil_pemeriksaan}
+                  placeholder="Tuliskan hasil pemeriksaan fisik, kondisi umum, dan tindakan medis..."
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-tealMed/25 focus:border-tealMed transition-all"
+                ></textarea>
+
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {#each quickPemeriksaanChips as chip (chip)}
+                    <button
+                      type="button"
+                      onclick={() => handleAppendHasilChip(chip)}
+                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-tealMed-light text-slate-700 hover:text-tealMed border border-slate-200/90 hover:border-teal-200 text-[11px] font-medium active:scale-95 transition-all duration-150"
+                    >
+                      <Sparkles class="w-3 h-3 text-tealMed shrink-0" />
+                      <span>{chip}</span>
+                    </button>
+                  {/each}
+                </div>
+              </div>
+
+              <div>
+                <label for="diagnosis" class="block text-sm font-semibold text-ink mb-1">
+                  Diagnosis Dokter <span class="text-rose-600">*</span>
+                </label>
+                <input
+                  id="diagnosis"
+                  type="text"
+                  required
+                  bind:value={pemeriksaan.diagnosis}
+                  placeholder="Contoh: ISPA Akut / Pulpitis / Hipertensi Derajat 1"
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-tealMed/25 focus:border-tealMed transition-all"
+                />
+              </div>
+
+              <div class="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="submit"
+                  disabled={savingRm}
+                  class="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-tealMed hover:bg-tealMed-hover hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white font-semibold text-xs sm:text-sm shadow-xs hover:shadow disabled:opacity-60 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                >
+                  <Save class="w-4 h-4" />
+                  <span>{savingRm ? 'Menyimpan...' : 'Simpan Catatan Rekam Medis'}</span>
+                </button>
+              </div>
+            </form>
+
+            <!-- TAHAP 2: MOD-04 RESEP DIGITAL & INTEGRASI STOK OBAT -->
+            <form
+              bind:this={tahap2El}
+              onsubmit={handleKirimResepDigital}
+              class="scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-6 shadow-card space-y-4 transition-shadow duration-200 hover:shadow-md"
+            >
+              <div
+                class="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-slate-100"
+              >
+                <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700">
+                  <span class="w-6 h-6 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center">
+                    <Pill class="w-3.5 h-3.5 text-sky-600" />
+                  </span>
+                  <span>Tahap 2 • Resep Digital & Cek Stok Apotek (MOD-04)</span>
+                </div>
+
+                {#if savedRekamMedisId && !sudahKirimResep}
+                  <button
+                    type="button"
+                    onclick={handleAddObatItem}
+                    class="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 text-xs font-bold hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] transition-all duration-200"
+                  >
+                    <Plus class="w-3.5 h-3.5" />
+                    <span>Tambah Obat</span>
+                  </button>
+                {/if}
+              </div>
+
+              {#if resepFeedback}
+                <div
+                  class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center gap-2"
+                >
+                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0" />
+                  <span>{resepFeedback}</span>
+                </div>
+              {/if}
+
+              {#if !savedRekamMedisId}
+                <div
+                  class="p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-xs text-muted flex items-center gap-2.5"
+                >
+                  <Lock class="w-4 h-4 text-slate-400 shrink-0" />
+                  <span>
+                    Simpan catatan pemeriksaan dan diagnosis pada <strong>Tahap 1</strong> terlebih dahulu untuk
+                    membuka formulir resep digital.
+                  </span>
+                </div>
+              {:else if sudahKirimResep}
+                <div
+                  class="p-4 rounded-2xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 {isResepTerkirimSemuaLuar
+                    ? 'bg-amber-50/80 border-amber-200 text-amber-950'
+                    : 'bg-emerald-50/80 border-emerald-200 text-emerald-950'}"
+                >
+                  <div class="flex items-start gap-2.5">
+                    <CheckCircle2
+                      class="w-4 h-4 shrink-0 mt-0.5 {isResepTerkirimSemuaLuar
+                        ? 'text-amber-600'
+                        : 'text-emeraldMed'}"
+                    />
+                    <div class="space-y-1">
+                      {#if isResepTerkirimSemuaLuar}
+                        <p>
+                          Resep dicatat sebagai <strong>Resep Luar</strong>
+                          (Status:
+                          <strong>
+                            {selectedPasien.status_penyiapan === 'Diserahkan'
+                              ? 'Salinan Diserahkan'
+                              : 'Salinan Resep Luar'}
+                          </strong>
+                          ) — Tidak perlu penyiapan fisik di Unit Farmasi, pasien menebus di apotek luar.
+                        </p>
+                      {:else if isResepTerkirimAdaLuar}
+                        <p>
+                          Obat tersedia telah dikirim ke Unit Farmasi (Status:
+                          <strong>{selectedPasien.status_penyiapan || 'Sedang Disiapkan'}</strong>
+                          ), sedangkan item <strong>Resep Luar</strong>
+                          dicatat untuk ditebus di apotek luar.
+                        </p>
+                      {:else}
+                        <p>
+                          Resep digital untuk kunjungan ini sudah dikirim ke Unit Farmasi (Status:
+                          <strong>{selectedPasien.status_penyiapan || 'Sedang Disiapkan'}</strong>
+                          ).
+                        </p>
+                      {/if}
+
+                      {#if catatanResepTersimpan}
+                        <p class="text-[11px] opacity-85">
+                          <strong>Catatan Dokter:</strong>
+                          {catatanResepTersimpan}
+                        </p>
+                      {/if}
+                    </div>
+                  </div>
+
+                  {#if isResepTerkirimSemuaLuar}
+                    <span
+                      class="self-start sm:self-center shrink-0 px-2.5 py-1 rounded-full bg-white border border-amber-300 text-amber-800 text-[11px] font-bold"
+                    >
+                      Resep Luar
+                    </span>
+                  {:else}
+                    <StatusBadge status="Selesai" />
+                  {/if}
+                </div>
+              {:else}
+                {#if stokAlert}
+                  <div
+                    class="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1.5"
+                  >
+                    <div class="flex items-center gap-2 font-bold text-amber-900">
+                      <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>{stokAlert.message}</span>
+                    </div>
+                    {#each stokAlert.details as d, i (i)}
+                      <p class="pl-6">• {d}</p>
+                    {/each}
+                    <p class="pl-6 text-amber-800 pt-1">
+                      Sesuaikan jumlah atau centang <strong>Tandai sebagai resep luar</strong> sesuai keputusan
+                      medis.
+                    </p>
+                  </div>
+                {/if}
+
+                {#if resepItems.length === 0}
+                  <button
+                    type="button"
+                    onclick={handleAddObatItem}
+                    class="w-full text-xs text-muted hover:text-sky-700 bg-slate-50 hover:bg-sky-50/60 border border-dashed border-slate-300 hover:border-sky-300 rounded-2xl p-5 text-center transition-all duration-200 active:scale-[0.99]"
+                  >
+                    Klik <strong>+ Tambah Obat</strong> untuk menyusun resep digital dan memeriksa stok apotek
+                    secara real-time.
+                  </button>
+                {:else}
+                  <div class="space-y-3">
+                    {#each resepItems as item, idx (idx)}
+                      {@const obatInfo = obatList.find((o) => String(o.id_obat) === String(item.id_obat))}
+                      {@const stokKurang = obatInfo && Number(item.jumlah) > Number(obatInfo.stok_tersedia)}
+                      {@const isResepLuarItem = toBool(item.is_resep_luar)}
+                      <div
+                        class="p-4 rounded-2xl border space-y-2.5 transition-all duration-200 {isResepLuarItem
+                          ? 'bg-amber-50/75 border-amber-300'
+                          : stokKurang
+                            ? 'bg-rose-50/60 border-rose-300'
+                            : 'bg-slate-50/85 border-slate-200 hover:border-slate-300'}"
+                      >
+                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                          <div class="sm:col-span-5">
+                            <select
+                              aria-label="Pilih obat"
+                              value={item.id_obat}
+                              onchange={(e) => handleChangeObatItem(idx, 'id_obat', e.target.value)}
+                              class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                            >
+                              {#each obatList as obat (obat.id_obat)}
+                                <option value={String(obat.id_obat)} selected={String(obat.id_obat) === String(item.id_obat)}>
+                                  {obat.nama_obat} (Stok: {obat.stok_tersedia}
+                                  {obat.satuan || ''})
+                                </option>
+                              {/each}
+                            </select>
+                          </div>
+
+                          <div class="sm:col-span-2">
+                            <input
+                              type="number"
+                              min="1"
+                              required
+                              aria-label="Jumlah obat"
+                              value={item.jumlah}
+                              oninput={(e) => handleChangeObatItem(idx, 'jumlah', e.target.value)}
+                              placeholder="Jml"
+                              class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                            />
+                          </div>
+
+                          <div class="sm:col-span-4">
+                            <input
+                              type="text"
+                              required
+                              aria-label="Aturan pakai"
+                              value={item.aturan_pakai}
+                              oninput={(e) => handleChangeObatItem(idx, 'aturan_pakai', e.target.value)}
+                              placeholder="Contoh: 3 x 1 sesudah makan"
+                              class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                            />
+                          </div>
+
+                          <div class="sm:col-span-1 flex justify-end">
+                            <button
+                              type="button"
+                              onclick={() => handleRemoveObatItem(idx)}
+                              title="Hapus obat"
+                              aria-label="Hapus obat"
+                              class="p-2 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white active:scale-90 transition-all duration-150"
+                            >
+                              <Trash2 class="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <!-- Pintasan Aturan Pakai Cepat -->
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          {#each quickAturanPakaiChips as aturan (aturan)}
+                            <button
+                              type="button"
+                              onclick={() => handleChangeObatItem(idx, 'aturan_pakai', aturan)}
+                              class="px-2 py-0.5 rounded-md text-[10px] font-medium border transition-all active:scale-95 {item.aturan_pakai === aturan
+                                ? 'bg-sky-600 text-white border-sky-600'
+                                : 'bg-white text-slate-600 border-slate-200 hover:border-sky-300 hover:text-sky-700'}"
+                            >
+                              {aturan}
+                            </button>
+                          {/each}
+                        </div>
+
+                        <div
+                          class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/70"
+                        >
+                          <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={isResepLuarItem}
+                              onchange={(e) => handleChangeObatItem(idx, 'is_resep_luar', e.target.checked)}
+                              class="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                            />
+                            <span class="inline-flex items-center gap-1 font-medium">
+                              <ExternalLink class="w-3.5 h-3.5 text-amber-600" />
+                              <span>Tandai sebagai resep luar (tebus di luar puskesmas)</span>
+                            </span>
+                          </label>
+
+                          {#if obatInfo}
+                            <span
+                              class="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold {stokKurang && !isResepLuarItem
+                                ? 'bg-rose-100 text-rose-700'
+                                : 'bg-white border border-slate-200 text-slate-700'}"
+                            >
+                              Stok Apotek: {obatInfo.stok_tersedia}
+                              {obatInfo.satuan || ''}
+                            </span>
+                          {/if}
+                        </div>
+                      </div>
+                    {/each}
+
+                    <div class="pt-1">
+                      <label for="catatan-resep" class="block text-xs font-semibold text-ink mb-1">
+                        Catatan Tambahan Resep / Instruksi Obat Luar (Opsional)
+                      </label>
+                      <input
+                        id="catatan-resep"
+                        type="text"
+                        bind:value={pemeriksaan.catatan_resep_luar}
+                        placeholder="Tuliskan catatan khusus untuk apoteker atau instruksi resep luar..."
+                        class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-600"
+                      />
+                    </div>
+
+                    <div class="pt-2">
+                      <button
+                        type="submit"
+                        disabled={sendingResep}
+                        class="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-tealMed hover:bg-tealMed-hover hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white font-semibold text-xs sm:text-sm shadow-xs hover:shadow disabled:opacity-60 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                      >
+                        <Send class="w-4 h-4" />
+                        <span>{sendingResep ? 'Mengirim Resep...' : 'Kirim Resep Digital ke Apotek'}</span>
+                      </button>
+                    </div>
+                  </div>
+                {/if}
+              {/if}
+            </form>
+
+            <!-- RIWAYAT KUNJUNGAN & REKAM MEDIS PASIEN -->
+            <div
+              bind:this={riwayatEl}
+              class="scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-6 shadow-card space-y-4"
+            >
+              <div
+                class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 pb-3 border-b border-slate-100"
+              >
+                <span class="w-6 h-6 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center">
+                  <History class="w-3.5 h-3.5 text-amber-600" />
+                </span>
+                <span>Riwayat Pemeriksaan Klinis Pasien</span>
+              </div>
+
+              {#if riwayatKlinis.length === 0}
+                <p class="text-xs text-muted bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-4 text-center">
+                  Belum ada riwayat pemeriksaan sebelumnya untuk pasien ini.
+                </p>
+              {:else}
+                <div class="space-y-3">
+                  {#each riwayatKlinis as rw (rw.id_rekam_medis)}
+                    <div
+                      class="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 hover:border-amber-300/80 hover:bg-white transition-all duration-200 space-y-1.5 text-xs"
+                    >
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-bold text-ink">{rw.poli_tujuan} • Antrean {rw.no_antrean}</span>
+                        <span class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-muted font-mono text-[11px]">
+                          {formatTanggal(rw.tanggal_periksa)}
+                        </span>
+                      </div>
+                      <p class="text-slate-800"><strong>Diagnosis:</strong> {rw.diagnosis}</p>
+                      <p class="text-slate-600 whitespace-pre-line leading-relaxed">
+                        <strong>Hasil Pemeriksaan:</strong>
+                        {rw.hasil_pemeriksaan}
+                      </p>
+                      <p class="text-[11px] text-muted pt-0.5">Dokter: {rw.nama_dokter}</p>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
+        </section>
+      </div>
+    {/if}
+  </main>
+</div>
+
+<style>
+  .ecg-pulse-line {
+    stroke-dasharray: 900;
+    stroke-dashoffset: 0;
+    animation: ecgFlow 3.4s linear infinite;
+  }
+
+  @keyframes ecgFlow {
+    0% {
+      stroke-dashoffset: 900;
+      opacity: 0.35;
+    }
+    50% {
+      opacity: 0.9;
+    }
+    100% {
+      stroke-dashoffset: 0;
+      opacity: 0.35;
+    }
+  }
+</style>

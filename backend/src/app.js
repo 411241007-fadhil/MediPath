@@ -1,0 +1,51 @@
+const express = require('express');
+const cors = require('cors');
+
+const authRoutes = require('./routes/authRoutes');
+const antreanRoutes = require('./routes/antreanRoutes');
+const rekamMedisRoutes = require('./routes/rekamMedisRoutes');
+const resepRoutes = require('./routes/resepRoutes');
+const farmasiRoutes = require('./routes/farmasiRoutes');
+
+const app = express();
+
+// CORS: izinkan localhost (dev/preview) dan origin tambahan dari CORS_ORIGIN (pisahkan dengan koma).
+const originTambahan = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) || originTambahan.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Origin tidak diizinkan oleh CORS.'));
+    },
+  })
+);
+app.disable('x-powered-by');
+app.use(express.json({ limit: '100kb' }));
+
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'OK', app: 'MediPath API Puskesmas Jatirangga' });
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/antrean', antreanRoutes);
+app.use('/api/rekam-medis', rekamMedisRoutes);
+app.use('/api/resep', resepRoutes);
+app.use('/api/farmasi', farmasiRoutes);
+
+// Rute tak dikenal & kesalahan tak terduga selalu dijawab JSON, bukan halaman HTML.
+app.use('/api', (req, res) => res.status(404).json({ message: 'Endpoint tidak ditemukan.' }));
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || 500;
+  if (status >= 500) console.error('Error tak tertangani:', err);
+  return res.status(status).json({
+    message: status >= 500 ? 'Terjadi kesalahan pada server.' : err.message || 'Permintaan tidak valid.',
+  });
+});
+
+module.exports = app;
