@@ -65,6 +65,33 @@
 
   const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
 
+  const CALL_ANNOUNCED_STORAGE_KEY = 'medipath_last_announced_call';
+
+  function getCallEventSignature(snap) {
+    if (!snap || snap.status_antrean !== 'Dipanggil') return '';
+    return `${snap.id}:${snap.call_seq || 1}:${snap.called_at || ''}`;
+  }
+
+  function hasCallBeenAnnounced(snap) {
+    const sig = getCallEventSignature(snap);
+    if (!sig || typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(CALL_ANNOUNCED_STORAGE_KEY) === sig;
+    } catch {
+      return false;
+    }
+  }
+
+  function markCallAsAnnounced(snap) {
+    const sig = getCallEventSignature(snap);
+    if (!sig || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(CALL_ANNOUNCED_STORAGE_KEY, sig);
+    } catch {
+      // Abaikan jika storage dibatasi browser
+    }
+  }
+
   function getVisitPhase(antrean, isSemuaResepLuar) {
     if (!antrean) return 'none';
     if (antrean.status_antrean === 'Batal') return 'batal';
@@ -81,18 +108,23 @@
     return 'menunggu';
   }
 
+  const initialVerified = untrack(() =>
+    auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1
+  );
+
   let antreanAktif = $state(null);
   let riwayatList = $state([]);
   let infoPelayanan = $state(null);
   let loading = $state(true);
 
-  let verifiedFlag = $state(
-    auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1
-  );
+  let verifiedFlag = $state(initialVerified);
   let checkingVerify = $state(false);
 
   let warned = false;
-  let prevVerified = auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1;
+  let prevVerified = initialVerified;
+  let hasInitialStatusSync = false;
+  let prevAntreanSnapshot = null;
+  let activeCallToastId = null;
 
   // Elemen untuk Smooth Scroll antarbagian
   let statusSectionEl = $state(null);
@@ -102,12 +134,22 @@
   const user = $derived(auth.user);
   const isUnverifiedPasien = $derived(user?.role === 'pasien' && Number(verifiedFlag) === 0);
 
-  function scrollToSection(el) {
+  let activeSection = $state('status');
+  let isProgrammaticScroll = false;
+  let programmaticScrollTimer = null;
+
+  function selectSectionTab(id, el) {
+    if (!el) return;
+    activeSection = id;
+    isProgrammaticScroll = true;
+    clearTimeout(programmaticScrollTimer);
+    programmaticScrollTimer = setTimeout(() => {
+      isProgrammaticScroll = false;
+    }, 650);
     scrollToEl(el, { offset: -132 });
   }
 
-  // Penanda bagian aktif saat halaman digulir
-  let activeSection = $state('status');
+  // Penanda bagian aktif saat halaman digulir (responsif di mobile & desktop)
   $effect(() => {
     const targets = [
       ['status', statusSectionEl],
@@ -117,17 +159,219 @@
     if (!targets.length) return;
 
     const onScroll = () => {
-      const line = 190;
+      if (isProgrammaticScroll) return;
+
+      const viewportH = Math.max(
+        window.innerHeight || 0,
+        document.documentElement.clientHeight || 0
+      );
+      const scrollHeight = document.documentElement.scrollHeight;
+      const canScroll = scrollHeight > viewportH + 40;
+      const atBottom =
+        canScroll &&
+        window.scrollY > 24 &&
+        viewportH + Math.ceil(window.scrollY) >= scrollHeight - 110;
+
+      if (atBottom) {
+        activeSection = targets[targets.length - 1][0];
+        return;
+      }
+
+      const triggerLine = Math.min(300, Math.max(180, Math.round(viewportH * 0.38)));
       let current = targets[0][0];
       for (const [id, el] of targets) {
-        if (el.getBoundingClientRect().top - line <= 0) current = id;
+        if (el.getBoundingClientRect().top <= triggerLine) {
+          current = id;
+        }
       }
       activeSection = current;
     };
+
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      clearTimeout(programmaticScrollTimer);
+    };
   });
+
+  function clearActiveCallToast() {
+    if (activeCallToastId !== null) {
+      toast.dismiss(activeCallToastId);
+      activeCallToastId = null;
+    }
+  }
+
+  function showPatientCallToast(message, title = 'Panggilan Pemeriksaan Poli') {
+    clearActiveCallToast();
+    activeCallToastId = toast.call(message, title);
+  }
+
+  function notifyAntreanTransition(nextAntrean, { isInitial = false, isManualRefresh = false } = {}) {
+    const nextItems = Array.isArray(nextAntrean?.items) ? nextAntrean.items : [];
+    const nextSemuaLuar =
+      toBool(nextAntrean?.is_semua_resep_luar) ||
+      (nextItems.length > 0 && nextItems.every((it) => toBool(it.is_resep_luar)));
+    const nextHasResep = Boolean(nextAntrean?.id_resep || nextAntrean?.status_penyiapan);
+
+    const currentSnap = nextAntrean
+      ? {
+          id: nextAntrean.id_pendaftaran,
+          status_antrean: nextAntrean.status_antrean || '',
+          status_penyiapan: nextAntrean.status_penyiapan || '',
+          pesan_notifikasi: nextAntrean.pesan_notifikasi || '',
+          call_seq: Number(nextAntrean.call_seq || 0),
+          called_at: nextAntrean.called_at || null,
+        }
+      : null;
+
+    // Saat halaman dibuka / berpindah dari halaman lain, hanya sinkronkan state awal
+    // tanpa membunyikan ulang status panggilan lama.
+    if (isInitial) {
+      prevAntreanSnapshot = currentSnap;
+      if (currentSnap?.status_antrean === 'Dipanggil') {
+        markCallAsAnnounced(currentSnap);
+      }
+      return;
+    }
+
+    const prev = prevAntreanSnapshot;
+    prevAntreanSnapshot = currentSnap;
+
+    if (!currentSnap) {
+      clearActiveCallToast();
+      if (isManualRefresh) {
+        toast.info('Status kunjungan dan informasi poliklinik sudah paling baru.', 'Data Diperbarui');
+      }
+      return;
+    }
+
+    if (!prev || prev.id !== currentSnap.id) {
+      if (currentSnap.status_antrean === 'Dipanggil' && !hasCallBeenAnnounced(currentSnap)) {
+        markCallAsAnnounced(currentSnap);
+        showPatientCallToast(
+          currentSnap.pesan_notifikasi ||
+            `Nomor antrean ${nextAntrean.no_antrean} dipanggil! Silakan menuju ${nextAntrean.poli_tujuan}.`,
+          currentSnap.call_seq > 1
+            ? `Panggilan Ulang (${currentSnap.call_seq}x)`
+            : 'Panggilan Pemeriksaan Poli'
+        );
+      } else if (currentSnap.status_penyiapan === 'Siap Diambil') {
+        showPatientCallToast(
+          currentSnap.pesan_notifikasi ||
+            `Obat untuk antrean ${nextAntrean.no_antrean} sudah siap diambil di loket farmasi.`,
+          'Obat Farmasi Siap Diambil'
+        );
+      } else if (isManualRefresh) {
+        toast.info('Status antrean dan informasi poliklinik sudah paling baru.', 'Data Diperbarui');
+      }
+      return;
+    }
+
+    const statusChanged = prev.status_antrean !== currentSnap.status_antrean;
+    const penyiapanChanged = prev.status_penyiapan !== currentSnap.status_penyiapan;
+    const pesanChanged =
+      Boolean(currentSnap.pesan_notifikasi) && prev.pesan_notifikasi !== currentSnap.pesan_notifikasi;
+    const callTriggered =
+      currentSnap.status_antrean === 'Dipanggil' &&
+      (statusChanged ||
+        (currentSnap.call_seq > 0 && prev.call_seq !== currentSnap.call_seq) ||
+        (currentSnap.called_at !== null && prev.called_at !== currentSnap.called_at));
+
+    let notified = false;
+
+    if (callTriggered && !hasCallBeenAnnounced(currentSnap)) {
+      markCallAsAnnounced(currentSnap);
+      const isRepeatCall = !statusChanged && currentSnap.call_seq > 1;
+      showPatientCallToast(
+        currentSnap.pesan_notifikasi ||
+          `Nomor antrean ${nextAntrean.no_antrean} dipanggil! Silakan masuk ke ${nextAntrean.poli_tujuan}.`,
+        isRepeatCall
+          ? `Panggilan Ulang (${currentSnap.call_seq}x)`
+          : 'Panggilan Pemeriksaan Poli'
+      );
+      notified = true;
+    } else if (penyiapanChanged && currentSnap.status_penyiapan === 'Siap Diambil') {
+      showPatientCallToast(
+        currentSnap.pesan_notifikasi ||
+          `Obat untuk antrean ${nextAntrean.no_antrean} sudah siap diambil di loket farmasi.`,
+        'Obat Farmasi Siap Diambil'
+      );
+      notified = true;
+    }
+
+    if (!notified) {
+      if (penyiapanChanged && currentSnap.status_penyiapan === 'Diserahkan') {
+        clearActiveCallToast();
+        toast.success(
+          `Obat untuk antrean ${nextAntrean.no_antrean} telah diserahkan. Semoga lekas sembuh!`,
+          'Obat Telah Diterima'
+        );
+        notified = true;
+      } else if (statusChanged && currentSnap.status_antrean === 'Batal') {
+        clearActiveCallToast();
+        toast.error(
+          currentSnap.pesan_notifikasi ||
+            `Antrean ${nextAntrean.no_antrean} (${nextAntrean.poli_tujuan}) dibatalkan.`,
+          'Antrean Dibatalkan'
+        );
+        notified = true;
+      } else if (
+        statusChanged &&
+        ['Diperiksa', 'Sedang Diperiksa'].includes(currentSnap.status_antrean)
+      ) {
+        clearActiveCallToast();
+        toast.info(
+          `Pemeriksaan Anda di ${nextAntrean.poli_tujuan} sedang berlangsung.`,
+          'Sedang Diperiksa Dokter'
+        );
+        notified = true;
+      } else if (statusChanged && currentSnap.status_antrean === 'Selesai') {
+        clearActiveCallToast();
+        if (nextSemuaLuar) {
+          toast.success(
+            `Pemeriksaan di ${nextAntrean.poli_tujuan} selesai. Salinan resep luar dapat ditebus di apotek luar.`,
+            'Pemeriksaan Selesai'
+          );
+        } else if (nextHasResep) {
+          toast.success(
+            `Pemeriksaan di ${nextAntrean.poli_tujuan} selesai. Resep digital diteruskan ke Unit Farmasi.`,
+            'Pemeriksaan Selesai'
+          );
+        } else {
+          toast.success(
+            `Seluruh rangkaian pelayanan kunjungan ${nextAntrean.no_antrean} telah selesai.`,
+            'Kunjungan Selesai'
+          );
+        }
+        notified = true;
+      } else if (
+        penyiapanChanged &&
+        ['Diterima', 'Sedang Disiapkan'].includes(currentSnap.status_penyiapan)
+      ) {
+        toast.info(
+          `Apoteker mulai menyiapkan obat untuk antrean ${nextAntrean.no_antrean}.`,
+          'Obat Sedang Disiapkan'
+        );
+        notified = true;
+      }
+    }
+
+    if (!notified && pesanChanged) {
+      if (currentSnap.status_penyiapan === 'Siap Diambil') {
+        showPatientCallToast(currentSnap.pesan_notifikasi, 'Pemberitahuan Penting');
+      } else if (currentSnap.status_antrean !== 'Dipanggil') {
+        toast.info(currentSnap.pesan_notifikasi, 'Pembaruan Antrean');
+      }
+      notified = true;
+    }
+
+    if (!notified && isManualRefresh) {
+      toast.info('Status antrean dan informasi poliklinik sudah paling baru.', 'Data Diperbarui');
+    }
+  }
 
   async function loadDataPasien(silent = false, manualVerifyCheck = false) {
     if (!silent) loading = true;
@@ -141,10 +385,18 @@
       ]);
 
       if (statusRes.status === 'fulfilled') {
-        antreanAktif = statusRes.value.data?.antreanAktif || null;
+        const nextAntrean = statusRes.value.data?.antreanAktif || null;
+        antreanAktif = nextAntrean;
         riwayatList = Array.isArray(statusRes.value.data?.riwayat)
           ? statusRes.value.data.riwayat
           : [];
+
+        const isInitial = !hasInitialStatusSync;
+        hasInitialStatusSync = true;
+        notifyAntreanTransition(nextAntrean, {
+          isInitial,
+          isManualRefresh: !silent && !manualVerifyCheck && !isInitial,
+        });
       }
 
       if (infoRes.status === 'fulfilled') {
@@ -192,7 +444,8 @@
       warned = true;
       toast.warning(
         'Akun Anda belum diverifikasi oleh Admin Loket. Fitur pendaftaran berobat dan pengambilan antrean akan aktif setelah identitas KTP/NIK diverifikasi.',
-        'Akun Menunggu Verifikasi'
+        'Akun Menunggu Verifikasi',
+        { silent: true }
       );
     }
   });
@@ -312,7 +565,11 @@
 </script>
 
 <div class="min-h-screen bg-clinical-grid flex flex-col scroll-smooth">
-  <main id="konten-utama" tabindex="-1" class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-7 space-y-5 sm:space-y-6">
+  <main
+    id="konten-utama"
+    tabindex="-1"
+    class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-7 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:pb-12 space-y-5 sm:space-y-6"
+  >
     <!-- Header Portal Pasien -->
     <div class="page-head flex flex-col lg:flex-row lg:items-end justify-between gap-4">
       <div class="min-w-0 flex-1">
@@ -322,7 +579,7 @@
           </span>
           <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
             <span class="live-dot shrink-0"></span>
-            <span>Tersinkron tiap 3 detik</span>
+            <span>Tersinkron real-time</span>
           </span>
         </div>
         <h1 class="font-heading text-[1.55rem] sm:text-3xl font-extrabold text-ink mt-1.5 leading-tight break-words">
@@ -372,10 +629,10 @@
       </div>
     </div>
 
-    <!-- Navigasi bagian: pas di layar ponsel tanpa terpotong horizontal -->
+    <!-- Navigasi bagian -->
     <nav
       aria-label="Navigasi bagian portal pasien"
-      class="sticky top-[var(--topbar-h)] z-20 -mx-4 px-2 sm:mx-0 sm:px-0 bg-canvas border-b border-line flex items-center sm:gap-1"
+      class="sticky top-[var(--topbar-h,4rem)] z-20 -mx-4 px-3 sm:mx-0 sm:px-2 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] sm:rounded-2xl sm:border flex items-center sm:gap-1"
     >
       {#each [
         { id: 'status', label: 'Antrean', desktopLabel: 'Status antrean', icon: Activity, el: () => statusSectionEl, show: true },
@@ -386,9 +643,9 @@
           {@const TabIcon = tab.icon}
           <button
             type="button"
-            onclick={() => scrollToSection(tab.el())}
+            onclick={() => selectSectionTab(tab.id, tab.el())}
             aria-current={activeSection === tab.id ? 'true' : undefined}
-            class="relative flex-1 sm:flex-initial min-h-[48px] px-2 sm:px-4 inline-flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold text-muted hover:text-ink aria-[current=true]:text-ink after:absolute after:inset-x-2 sm:after:inset-x-3 after:bottom-0 after:h-0.5 after:bg-tealMed after:origin-left after:scale-x-0 aria-[current=true]:after:scale-x-100 after:transition-transform after:duration-300 after:ease-out"
+            class="relative flex-1 sm:flex-initial min-h-[48px] px-2 sm:px-4 inline-flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold text-muted hover:text-ink aria-[current=true]:text-tealMed transition-colors after:absolute after:inset-x-3 sm:after:inset-x-3.5 after:bottom-0 after:h-[3px] after:rounded-full after:bg-tealMed after:origin-center after:scale-x-0 aria-[current=true]:after:scale-x-100 after:transition-transform after:duration-300 after:ease-out"
           >
             <TabIcon class="w-4 h-4 shrink-0" />
             <span class="sm:hidden truncate">{tab.label}</span>
@@ -478,7 +735,7 @@
     {/if}
 
     <!-- Bagian 1: Kartu Status Kunjungan Pasien -->
-    <section bind:this={statusSectionEl} aria-label="Status Kunjungan Pasien" class="scroll-mt-32">
+    <section bind:this={statusSectionEl} aria-label="Status Kunjungan Pasien" class="scroll-mt-36">
       {#if loading && !antreanAktif && riwayatList.length === 0}
         <div
           class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-7 shadow-card space-y-5 animate-pulse"
@@ -492,7 +749,6 @@
         </div>
       {:else if antreanAktif}
         <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
-          <!-- Hero Kartu Tiket: warna .board tetap utuh, denyut ECG menyamai DetailAkunPage -->
           <div
             class="board pasien-board on-dark relative overflow-hidden px-5 pt-5 pb-14 sm:px-8 sm:pt-7 sm:pb-16 text-white {isVisitSelesai
               ? 'bg-emerald-800'
@@ -500,7 +756,6 @@
                 ? 'bg-rose-800'
                 : 'bg-ink'}"
           >
-            <!-- Latar Garis Gelombang Denyut Jantung (ECG Monitor - identik DetailAkunPage) -->
             <svg
               aria-hidden="true"
               viewBox="0 0 900 120"
@@ -516,7 +771,6 @@
                 </linearGradient>
               </defs>
 
-              <!-- Garis Dasar Statis -->
               <path
                 d="M0 78 L180 78 L198 78 L208 62 L218 92 L228 32 L240 105 L252 54 L262 78 L470 78 L488 78 L498 60 L508 94 L518 26 L530 108 L542 52 L552 78 L740 78 L758 78 L768 64 L778 90 L788 38 L800 102 L812 58 L822 78 L900 78"
                 fill="none"
@@ -526,7 +780,6 @@
                 stroke-linejoin="round"
               />
 
-              <!-- Gelombang Denyut Jantung Berjalan -->
               <path
                 class="ecg-trace-line"
                 d="M0 78 L180 78 L198 78 L208 62 L218 92 L228 32 L240 105 L252 54 L262 78 L470 78 L488 78 L498 60 L508 94 L518 26 L530 108 L542 52 L552 78 L740 78 L758 78 L768 64 L778 90 L788 38 L800 102 L812 58 L822 78 L900 78"
@@ -612,7 +865,6 @@
           </div>
 
           <div class="p-4 sm:p-7 space-y-5 sm:space-y-6">
-            <!-- Metrik Status Antrean, Pelayanan & Keluhan (2 kolom di ponsel, 3 kolom di desktop) -->
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3.5">
               <div class="p-3.5 sm:p-4 rounded-2xl bg-white border border-line">
                 <div class="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-semibold text-slate-700">
@@ -667,7 +919,6 @@
               </div>
             </div>
 
-            <!-- Progress 3 Tahapan Layanan -->
             <div class="space-y-2.5">
               <p class="text-[11px] font-bold uppercase tracking-wider text-muted px-0.5">
                 Alur Tahapan Layanan
@@ -776,12 +1027,12 @@
       {/if}
     </section>
 
-    <!-- Bagian 2: Informasi Jadwal Pelayanan Puskesmas (Multi-Warna per Poli) -->
+    <!-- Bagian 2: Informasi Jadwal Pelayanan Puskesmas -->
     {#if infoPelayanan}
       <section
         bind:this={jadwalSectionEl}
         aria-label="Informasi Jadwal Pelayanan Poliklinik"
-        class="scroll-mt-32 bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-6 shadow-card space-y-4"
+        class="scroll-mt-36 bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-6 shadow-card space-y-4"
       >
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div class="flex items-center gap-2.5">
@@ -839,7 +1090,7 @@
     <section
       bind:this={riwayatSectionEl}
       aria-label="Riwayat Kunjungan Poliklinik"
-      class="scroll-mt-32 bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden"
+      class="scroll-mt-36 bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden"
     >
       <div class="px-4 sm:px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
         <div class="flex items-center gap-2.5 min-w-0">
@@ -960,12 +1211,8 @@
 </div>
 
 <style>
-  /* Hilangkan garis EKG pita lama dari .board::before agar tidak bertumpuk */
   :global(.board.pasien-board)::before {
     content: none !important;
     display: none !important;
   }
-
-
-
 </style>

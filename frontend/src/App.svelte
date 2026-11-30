@@ -4,7 +4,6 @@
   import { onMount, tick, untrack } from 'svelte';
   import { toast } from './lib/toast.svelte.js';
   import ToastHost from './components/ToastHost.svelte';
-  import BackToTop from './components/BackToTop.svelte';
   import Logo from './components/Logo.svelte';
   import Navbar from './components/Navbar.svelte';
   import {
@@ -185,5 +184,4 @@
   {/key}
 </div>
 
-<BackToTop />
 <ToastHost />

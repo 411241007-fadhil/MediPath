@@ -1,5 +1,6 @@
 <script>
   import { untrack } from 'svelte';
+  import { mulaiPolling } from '../../lib/polling.js';
   import {
     ArrowLeft,
     Stethoscope,
@@ -95,6 +96,7 @@
   let verifiedFlag = $state(
     auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1
   );
+  let prevVerified = auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1;
   let checkingVerify = $state(false);
   let warned = false;
   let formTopEl = $state(null);
@@ -113,9 +115,14 @@
         updateUser({ is_verified: latestVerified });
       }
 
-      if (latestVerified === 1 && manualTrigger) {
+      if (prevVerified === 0 && latestVerified === 1) {
         toast.success(
           'Identitas akun Anda telah diverifikasi oleh Admin Loket. Silakan ambil nomor antrean.',
+          'Akun Sudah Terverifikasi'
+        );
+      } else if (latestVerified === 1 && manualTrigger) {
+        toast.success(
+          'Identitas akun Anda sudah terverifikasi. Silakan lengkapi formulir pendaftaran.',
           'Akun Sudah Terverifikasi'
         );
       } else if (latestVerified === 0 && manualTrigger) {
@@ -124,6 +131,8 @@
           'Menunggu Verifikasi Loket'
         );
       }
+
+      prevVerified = latestVerified;
     } catch {
       // Abaikan jika profil gagal dimuat sementara
     } finally {
@@ -146,6 +155,12 @@
           jadwalMap = map;
         })
         .catch(() => {});
+    });
+
+    return mulaiPolling(() => {
+      if (Number(verifiedFlag) === 0) {
+        syncVerificationStatus(false);
+      }
     });
   });
 
@@ -304,6 +319,7 @@
         err.response?.data?.message || 'Gagal mendaftarkan antrean. Periksa kembali data Anda.';
       if (err.response?.data?.code === 'ACCOUNT_UNVERIFIED') {
         verifiedFlag = 0;
+        prevVerified = 0;
         updateUser({ is_verified: 0 });
       }
       errorMsg = msg;
@@ -480,7 +496,6 @@
                     ? 'bg-white border-rose-300 hover:border-rose-400'
                     : 'bg-white border-slate-200 hover:border-slate-300'}"
               >
-                <!-- Ikon di kiri pada ponsel, di atas pada desktop -->
                 <div class="w-full">
                   <div class="flex items-start sm:items-center justify-between gap-2.5 sm:mb-2.5">
                     <div class="flex items-center gap-3 sm:block min-w-0">
@@ -723,7 +738,4 @@
     content: none !important;
     display: none !important;
   }
-
-
-
 </style>

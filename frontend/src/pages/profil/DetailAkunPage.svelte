@@ -27,6 +27,7 @@
   import api from '../../lib/api.js';
   import { inisialDari } from '../../lib/format.js';
   import { auth, updateUser } from '../../lib/auth.svelte.js';
+  import { toast } from '../../lib/toast.svelte.js';
   import { link } from '../../lib/router.svelte.js';
   import { scrollToTop as scrollPageTop } from '../../lib/scroll.js';
 
@@ -73,6 +74,47 @@
     },
   };
 
+  const fieldIdMap = {
+    nama_lengkap: 'akun-nama',
+    username: 'akun-username',
+    email: 'akun-email',
+    nik: 'akun-nik',
+    no_hp: 'akun-hp',
+    tanggal_lahir: 'akun-tgl-lahir',
+    alamat: 'akun-alamat',
+    nip: 'akun-nip',
+    nomor_str: 'akun-str',
+    poli: 'akun-poli',
+    nomor_sika: 'akun-sika',
+    new_password: 'akun-pass',
+    konfirmasi_password: 'akun-pass2',
+  };
+
+  const fieldLabelMap = {
+    nama_lengkap: 'Nama Lengkap',
+    username: 'Username Login',
+    email: 'Alamat Email',
+    nik: 'NIK',
+    no_hp: 'Nomor HP',
+    tanggal_lahir: 'Tanggal Lahir',
+    jenis_kelamin: 'Jenis Kelamin',
+    alamat: 'Alamat Domisili',
+    nip: 'NIP Petugas',
+    nomor_str: 'Nomor STR',
+    poli: 'Poliklinik',
+    nomor_sika: 'Nomor SIKA',
+    new_password: 'Kata Sandi Baru',
+    konfirmasi_password: 'Konfirmasi Kata Sandi',
+  };
+
+  function formatDaftarKolom(keys) {
+    const labels = keys.map((k) => fieldLabelMap[k] || k);
+    if (labels.length === 0) return '';
+    if (labels.length === 1) return labels[0];
+    if (labels.length === 2) return `${labels[0]} dan ${labels[1]}`;
+    return `${labels.slice(0, -1).join(', ')}, dan ${labels[labels.length - 1]}`;
+  }
+
   function getTodayIso() {
     const now = new Date();
     const p = (n) => String(n).padStart(2, '0');
@@ -81,7 +123,6 @@
 
   function formatDateInput(val) {
     if (!val) return '';
-    // Tanggal dari server sudah berbentuk YYYY-MM-DD: jangan lewat Date (menggeser hari karena zona waktu).
     const mentah = String(val);
     if (/^\d{4}-\d{2}-\d{2}/.test(mentah)) {
       const iso = mentah.slice(0, 10);
@@ -113,9 +154,32 @@
     return age >= 0 ? age : null;
   }
 
+  function isBlankValue(val) {
+    const str = String(val ?? '').trim();
+    return str === '' || str === '-';
+  }
+
+  function buildSnapshot(source) {
+    return {
+      nama_lengkap: String(source.nama_lengkap || '').trim(),
+      username: String(source.username || '').trim().toLowerCase(),
+      email: String(source.email || '').trim(),
+      no_hp: String(source.no_hp || '').trim(),
+      alamat: String(source.alamat || '').trim(),
+      nik: String(source.nik || '').trim(),
+      tanggal_lahir: formatDateInput(source.tanggal_lahir),
+      jenis_kelamin: String(source.jenis_kelamin || 'Laki-laki').trim(),
+      nip: String(source.nip || '').trim(),
+      nomor_str: String(source.nomor_str || '').trim(),
+      poli: String(source.poli || 'Poli Umum').trim(),
+      nomor_sika: String(source.nomor_sika || '').trim(),
+    };
+  }
+
   const user = $derived(auth.user || {});
+  const currentRole = $derived(String(user.role || '').trim().toLowerCase());
   const meta = $derived(
-    roleMeta[user.role] || {
+    roleMeta[currentRole] || {
       label: 'Pengguna MediPath',
       unit: 'Sistem Informasi Puskesmas',
       subtitle: 'Kelola informasi profil dan keamanan akun Anda.',
@@ -145,12 +209,27 @@
     konfirmasi_password: '',
   });
 
+  let savedSnapshot = $state(buildSnapshot(initialUser));
   let loadingProfile = $state(true);
   let saving = $state(false);
   let successMessage = $state('');
   let errorMessage = $state('');
+  let fieldErrors = $state({});
   let showNewPassword = $state(false);
   let showConfirmPassword = $state(false);
+  let activeWarningToastId = null;
+
+  function clearWarningToast() {
+    if (activeWarningToastId !== null) {
+      toast.dismiss(activeWarningToastId);
+      activeWarningToastId = null;
+    }
+  }
+
+  function showWarningToast(message, title) {
+    clearWarningToast();
+    activeWarningToastId = toast.warning(message, title);
+  }
 
   $effect(() => {
     let active = true;
@@ -158,10 +237,10 @@
       loadingProfile = true;
       try {
         const res = await api.get('/auth/profile');
-        const profile = res.data || {};
+        const profile = res.data?.user || res.data || {};
         if (!active) return;
 
-        form = {
+        const nextForm = {
           ...form,
           nama_lengkap: profile.nama_lengkap ?? form.nama_lengkap,
           username: profile.username ?? form.username,
@@ -176,6 +255,9 @@
           poli: profile.poli ?? form.poli,
           nomor_sika: profile.nomor_sika ?? form.nomor_sika,
         };
+
+        form = nextForm;
+        savedSnapshot = buildSnapshot(nextForm);
       } catch (err) {
         console.error('Gagal memuat profil:', err);
       } finally {
@@ -184,11 +266,21 @@
     });
     return () => {
       active = false;
+      clearWarningToast();
     };
   });
 
-  function clearSuccess() {
+  function clearFieldFeedback(fieldName) {
     successMessage = '';
+    clearWarningToast();
+    if (fieldName && fieldErrors[fieldName]) {
+      const next = { ...fieldErrors };
+      delete next[fieldName];
+      fieldErrors = next;
+    }
+    if (Object.keys(fieldErrors).length === 0) {
+      errorMessage = '';
+    }
   }
 
   function syncLocalUserSession(updatedFields) {
@@ -208,49 +300,141 @@
     });
   }
 
+  function hasFormChanges() {
+    if (form.new_password || form.konfirmasi_password) return true;
+    const current = buildSnapshot(form);
+    const baseKeys = ['nama_lengkap', 'username', 'email'];
+    const roleKeys =
+      currentRole === 'pasien'
+        ? ['nik', 'no_hp', 'tanggal_lahir', 'jenis_kelamin', 'alamat']
+        : currentRole === 'dokter'
+          ? ['nip', 'nomor_str', 'poli']
+          : currentRole === 'apoteker'
+            ? ['nip', 'nomor_sika']
+            : ['nip'];
+
+    return [...baseKeys, ...roleKeys].some((key) => current[key] !== savedSnapshot[key]);
+  }
+
+  function validateForm() {
+    const errors = {};
+
+    if (isBlankValue(form.nama_lengkap)) {
+      errors.nama_lengkap = 'Nama lengkap wajib diisi.';
+    }
+
+    const cleanUsername = String(form.username || '').trim();
+    if (isBlankValue(cleanUsername)) {
+      errors.username = 'Username login wajib diisi.';
+    } else if (/\s/.test(cleanUsername)) {
+      errors.username = 'Username tidak boleh mengandung spasi.';
+    }
+
+    const cleanEmail = String(form.email || '').trim();
+    if (isBlankValue(cleanEmail)) {
+      errors.email = 'Alamat email wajib diisi.';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      errors.email = 'Format alamat email tidak valid.';
+    }
+
+    if (currentRole === 'pasien') {
+      const cleanNik = String(form.nik || '').trim();
+      if (isBlankValue(cleanNik)) {
+        errors.nik = 'NIK wajib diisi.';
+      } else if (!/^\d{16}$/.test(cleanNik)) {
+        errors.nik = 'NIK wajib terdiri dari tepat 16 digit angka.';
+      }
+
+      const rawHp = String(form.no_hp || '').trim();
+      const digitsHp = rawHp.replace(/\D/g, '');
+      if (isBlankValue(rawHp)) {
+        errors.no_hp = 'Nomor HP / WhatsApp wajib diisi.';
+      } else if (digitsHp.length < 10 || digitsHp.length > 15) {
+        errors.no_hp = 'Nomor HP wajib terdiri dari 10–15 digit angka.';
+      }
+
+      if (isBlankValue(form.tanggal_lahir)) {
+        errors.tanggal_lahir = 'Tanggal lahir wajib diisi lengkap (HH/BB/TTTT).';
+      } else if (!isTanggalLahirValid(form.tanggal_lahir)) {
+        errors.tanggal_lahir = 'Tanggal lahir tidak valid. Gunakan tanggal sebelum hari ini.';
+      }
+
+      if (!['Laki-laki', 'Perempuan'].includes(form.jenis_kelamin)) {
+        errors.jenis_kelamin = 'Jenis kelamin wajib dipilih.';
+      }
+
+      if (isBlankValue(form.alamat)) {
+        errors.alamat = 'Alamat domisili wajib diisi.';
+      }
+    } else if (currentRole === 'dokter') {
+      if (isBlankValue(form.nip)) {
+        errors.nip = 'NIP dokter wajib diisi.';
+      }
+      if (isBlankValue(form.nomor_str)) {
+        errors.nomor_str = 'Nomor STR dokter wajib diisi.';
+      }
+      if (isBlankValue(form.poli)) {
+        errors.poli = 'Poliklinik bertugas wajib dipilih.';
+      }
+    } else if (currentRole === 'apoteker') {
+      if (isBlankValue(form.nip)) {
+        errors.nip = 'NIP apoteker wajib diisi.';
+      }
+      if (isBlankValue(form.nomor_sika)) {
+        errors.nomor_sika = 'Nomor SIKA apoteker wajib diisi.';
+      }
+    } else {
+      if (isBlankValue(form.nip)) {
+        errors.nip = 'NIP petugas loket wajib diisi.';
+      }
+    }
+
+    if (form.new_password || form.konfirmasi_password) {
+      if (!form.new_password || form.new_password.length < 6) {
+        errors.new_password = 'Kata sandi baru minimal terdiri dari 6 karakter.';
+      }
+      if (!form.konfirmasi_password) {
+        errors.konfirmasi_password = 'Konfirmasi kata sandi baru wajib diisi.';
+      } else if (form.new_password !== form.konfirmasi_password) {
+        errors.konfirmasi_password = 'Konfirmasi kata sandi baru tidak cocok.';
+      }
+    }
+
+    return errors;
+  }
+
   async function handleSimpanPerubahan(e) {
     e.preventDefault();
     successMessage = '';
     errorMessage = '';
 
-    if (!form.nama_lengkap.trim() || !form.username.trim() || !form.email.trim()) {
-      errorMessage = 'Nama lengkap, username, dan email wajib diisi.';
+    const errors = validateForm();
+    fieldErrors = errors;
+
+    const errorKeys = Object.keys(errors);
+    if (errorKeys.length > 0) {
+      const firstKey = errorKeys[0];
+      const firstError = errors[firstKey];
+      errorMessage =
+        errorKeys.length > 1
+          ? `Kolom ${formatDaftarKolom(errorKeys)} wajib diisi atau diperbaiki.`
+          : firstError;
+      showWarningToast(errorMessage, 'Lengkapi Kolom Wajib');
+      scrollPageTop();
+      const targetEl = document.getElementById(fieldIdMap[firstKey]);
+      if (targetEl) targetEl.focus();
+      return;
+    }
+
+    if (!hasFormChanges()) {
+      errorMessage =
+        'Belum ada perubahan data yang diisi. Silakan isi atau ubah kolom yang ingin diperbarui terlebih dahulu.';
+      showWarningToast(errorMessage, 'Belum Ada Perubahan');
       scrollPageTop();
       return;
     }
 
-    if (user.role === 'pasien' && (!form.nik || !/^\d{16}$/.test(form.nik.trim()))) {
-      errorMessage = 'NIK wajib terdiri dari tepat 16 digit angka.';
-      scrollPageTop();
-      return;
-    }
-
-    if (user.role === 'pasien') {
-      if (!form.tanggal_lahir) {
-        errorMessage = 'Tanggal lahir wajib diisi lengkap dengan tanggal yang valid (HH/BB/TTTT).';
-        scrollPageTop();
-        return;
-      }
-      if (!isTanggalLahirValid(form.tanggal_lahir)) {
-        errorMessage = 'Tanggal lahir tidak valid. Gunakan tanggal sebelum hari ini.';
-        scrollPageTop();
-        return;
-      }
-    }
-
-    if (form.new_password || form.konfirmasi_password) {
-      if (form.new_password.length < 6) {
-        errorMessage = 'Kata sandi baru minimal terdiri dari 6 karakter.';
-        scrollPageTop();
-        return;
-      }
-      if (form.new_password !== form.konfirmasi_password) {
-        errorMessage = 'Konfirmasi kata sandi baru tidak cocok.';
-        scrollPageTop();
-        return;
-      }
-    }
-
+    clearWarningToast();
     saving = true;
     try {
       const payload = {
@@ -259,25 +443,26 @@
         email: form.email.trim(),
       };
 
-      if (form.new_password) {
+      const passwordUpdated = Boolean(form.new_password);
+      if (passwordUpdated) {
         payload.new_password = form.new_password;
       }
 
-      if (user.role === 'pasien') {
+      if (currentRole === 'pasien') {
         payload.nik = form.nik.trim();
-        payload.tanggal_lahir = form.tanggal_lahir || null;
+        payload.tanggal_lahir = form.tanggal_lahir;
         payload.jenis_kelamin = form.jenis_kelamin;
         payload.no_hp = form.no_hp.trim();
         payload.alamat = form.alamat.trim();
-      } else if (user.role === 'admin_loket') {
-        payload.nip = form.nip.trim();
-      } else if (user.role === 'dokter') {
+      } else if (currentRole === 'dokter') {
         payload.nip = form.nip.trim();
         payload.nomor_str = form.nomor_str.trim();
         payload.poli = form.poli;
-      } else if (user.role === 'apoteker') {
+      } else if (currentRole === 'apoteker') {
         payload.nip = form.nip.trim();
         payload.nomor_sika = form.nomor_sika.trim();
+      } else {
+        payload.nip = form.nip.trim();
       }
 
       const res = await api.put('/auth/profile', payload);
@@ -291,17 +476,26 @@
         new_password: '',
         konfirmasi_password: '',
       };
+      savedSnapshot = buildSnapshot(form);
+      fieldErrors = {};
 
       const waktuSimpan = new Date().toLocaleTimeString('id-ID', {
         hour: '2-digit',
         minute: '2-digit',
       });
-      successMessage = `${res.data?.message || 'Perubahan detail akun telah disimpan.'} (Pukul ${waktuSimpan} WIB)`;
+      const baseMsg =
+        res.data?.message ||
+        (passwordUpdated
+          ? 'Detail akun dan kata sandi baru telah disimpan.'
+          : 'Perubahan detail akun telah disimpan.');
+      successMessage = `${baseMsg} (Pukul ${waktuSimpan} WIB)`;
+      toast.success(baseMsg, 'Akun Berhasil Diperbarui');
       scrollPageTop();
     } catch (err) {
       errorMessage =
         err.response?.data?.message ||
         'Gagal menyimpan perubahan detail akun. Periksa kembali isian Anda.';
+      toast.error(errorMessage, 'Gagal Menyimpan Perubahan');
       scrollPageTop();
     } finally {
       saving = false;
@@ -309,7 +503,8 @@
   }
 
   const tanggalLahirTidakValid = $derived(
-    user.role === 'pasien' && Boolean(form.tanggal_lahir) && !isTanggalLahirValid(form.tanggal_lahir)
+    Boolean(fieldErrors.tanggal_lahir) ||
+      (currentRole === 'pasien' && Boolean(form.tanggal_lahir) && !isTanggalLahirValid(form.tanggal_lahir))
   );
 
   const usiaPasien = $derived(hitungUsia(form.tanggal_lahir));
@@ -331,7 +526,7 @@
   <main
     id="konten-utama"
     tabindex="-1"
-    class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:pt-8 lg:pb-10 space-y-5"
+    class="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 pt-6 pb-[calc(8rem+env(safe-area-inset-bottom))] sm:pt-8 lg:pb-10 space-y-5"
   >
     <!-- Bar Navigasi Atas -->
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -405,7 +600,6 @@
       <div
         class="relative overflow-hidden bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white p-6 sm:p-8"
       >
-        <!-- Dekorasi Cahaya Ambient -->
         <div
           aria-hidden="true"
           class="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-sky-400/15 blur-3xl"
@@ -415,7 +609,6 @@
           class="pointer-events-none absolute -bottom-24 left-12 w-56 h-56 rounded-full bg-cyan-300/10 blur-2xl"
         ></div>
 
-        <!-- Latar Garis Gelombang Denyut Jantung (ECG Monitor) -->
         <svg
           aria-hidden="true"
           viewBox="0 0 900 120"
@@ -431,7 +624,6 @@
             </linearGradient>
           </defs>
 
-          <!-- Garis Dasar Statis -->
           <path
             d="M0 78 L180 78 L198 78 L208 62 L218 92 L228 32 L240 105 L252 54 L262 78 L470 78 L488 78 L498 60 L508 94 L518 26 L530 108 L542 52 L552 78 L740 78 L758 78 L768 64 L778 90 L788 38 L800 102 L812 58 L822 78 L900 78"
             fill="none"
@@ -441,7 +633,6 @@
             stroke-linejoin="round"
           />
 
-          <!-- Gelombang Denyut Jantung Berjalan -->
           <path
             class="ecg-trace-line"
             d="M0 78 L180 78 L198 78 L208 62 L218 92 L228 32 L240 105 L252 54 L262 78 L470 78 L488 78 L498 60 L508 94 L518 26 L530 108 L542 52 L552 78 L740 78 L758 78 L768 64 L778 90 L788 38 L800 102 L812 58 L822 78 L900 78"
@@ -454,7 +645,6 @@
         </svg>
 
         <div class="relative z-10 flex flex-col gap-5">
-          <!-- Baris Atas: Label Unit & Indikator Denyut Aktif -->
           <div class="flex flex-wrap items-center justify-between gap-2.5">
             <div class="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-200">
               <Activity class="w-4 h-4 text-emerald-300 heartbeat-icon" />
@@ -478,7 +668,6 @@
             </div>
           </div>
 
-          <!-- Baris Utama: Avatar + Identitas -->
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div class="flex items-center gap-4">
               <div class="relative shrink-0">
@@ -506,7 +695,7 @@
                   {form.nama_lengkap || 'Detail Akun Pengguna'}
                 </h1>
                 <p class="text-xs text-sky-100/90 font-mono mt-0.5 truncate">
-                  @{form.username} • {form.email}
+                  @{form.username || '-'} • {form.email || '-'}
                 </p>
               </div>
             </div>
@@ -514,7 +703,7 @@
 
           <!-- Ringkasan Kredensial Cepat Sesuai Role -->
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-            {#if user.role === 'pasien'}
+            {#if currentRole === 'pasien'}
               <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
                 <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">NIK Kependudukan</p>
                 <p class="text-xs sm:text-sm font-mono font-bold text-white mt-0.5 truncate">
@@ -533,7 +722,7 @@
                   {form.no_hp || 'Belum diisi'}
                 </p>
               </div>
-            {:else if user.role === 'dokter'}
+            {:else if currentRole === 'dokter'}
               <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
                 <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Poliklinik Tugas</p>
                 <p class="text-xs sm:text-sm font-bold text-white mt-0.5">{form.poli || 'Poli Umum'}</p>
@@ -550,7 +739,7 @@
                   {form.nip || 'Belum tercatat'}
                 </p>
               </div>
-            {:else if user.role === 'apoteker'}
+            {:else if currentRole === 'apoteker'}
               <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
                 <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Unit Pelayanan</p>
                 <p class="text-xs sm:text-sm font-bold text-white mt-0.5">Instalasi Farmasi</p>
@@ -588,7 +777,7 @@
       </div>
 
       <!-- Form Edit Detail Akun -->
-      <form onsubmit={handleSimpanPerubahan} class="p-6 sm:p-8 space-y-7">
+      <form onsubmit={handleSimpanPerubahan} novalidate class="p-6 sm:p-8 space-y-7">
         <!-- Bagian 1: Informasi Akun Dasar (Semua Role) -->
         <section class="space-y-4">
           <div class="flex items-center justify-between gap-2">
@@ -614,10 +803,16 @@
                 id="akun-nama"
                 type="text"
                 required
+                aria-invalid={Boolean(fieldErrors.nama_lengkap)}
                 bind:value={form.nama_lengkap}
-                oninput={clearSuccess}
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C] transition-colors"
+                oninput={() => clearFieldFeedback('nama_lengkap')}
+                class="w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 transition-colors {fieldErrors.nama_lengkap
+                  ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                  : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
               />
+              {#if fieldErrors.nama_lengkap}
+                <p class="text-xs text-rose-700 mt-1">{fieldErrors.nama_lengkap}</p>
+              {/if}
             </div>
 
             <div>
@@ -628,10 +823,16 @@
                 id="akun-username"
                 type="text"
                 required
+                aria-invalid={Boolean(fieldErrors.username)}
                 bind:value={form.username}
-                oninput={clearSuccess}
-                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C] transition-colors"
+                oninput={() => clearFieldFeedback('username')}
+                class="w-full px-3.5 py-2.5 rounded-xl border font-mono text-sm focus:outline-none focus:ring-2 transition-colors {fieldErrors.username
+                  ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                  : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
               />
+              {#if fieldErrors.username}
+                <p class="text-xs text-rose-700 mt-1">{fieldErrors.username}</p>
+              {/if}
             </div>
 
             <div>
@@ -644,11 +845,17 @@
                   id="akun-email"
                   type="email"
                   required
+                  aria-invalid={Boolean(fieldErrors.email)}
                   bind:value={form.email}
-                  oninput={clearSuccess}
-                  class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C] transition-colors"
+                  oninput={() => clearFieldFeedback('email')}
+                  class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 transition-colors {fieldErrors.email
+                    ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                 />
               </div>
+              {#if fieldErrors.email}
+                <p class="text-xs text-rose-700 mt-1">{fieldErrors.email}</p>
+              {/if}
             </div>
 
             <div>
@@ -670,7 +877,7 @@
         </section>
 
         <!-- Bagian 2A: Data Kependudukan & Kontak (Khusus Pasien) -->
-        {#if user.role === 'pasien'}
+        {#if currentRole === 'pasien'}
           <section class="space-y-4 pt-6 border-t border-slate-200/80">
             <div class="flex items-center gap-2.5">
               <span
@@ -701,35 +908,50 @@
                   type="text"
                   required
                   maxlength="16"
+                  aria-invalid={Boolean(fieldErrors.nik)}
                   value={form.nik}
                   oninput={(e) => {
-                    successMessage = '';
+                    clearFieldFeedback('nik');
                     form.nik = e.target.value.replace(/\D/g, '');
                   }}
-                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]"
+                  class="w-full px-3.5 py-2.5 rounded-xl border font-mono text-sm focus:outline-none focus:ring-2 {fieldErrors.nik
+                    ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                 />
+                {#if fieldErrors.nik}
+                  <p class="text-xs text-rose-700 mt-1">{fieldErrors.nik}</p>
+                {/if}
               </div>
 
               <div>
                 <label for="akun-hp" class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">
-                  Nomor HP / WhatsApp
+                  Nomor HP / WhatsApp <span class="text-rose-600">*</span>
                 </label>
                 <div class="relative">
                   <Phone class="w-4 h-4 text-muted absolute left-3.5 top-3" />
                   <input
                     id="akun-hp"
-                    type="text"
+                    type="tel"
+                    required
+                    aria-invalid={Boolean(fieldErrors.no_hp)}
                     bind:value={form.no_hp}
-                    oninput={clearSuccess}
+                    oninput={() => clearFieldFeedback('no_hp')}
                     placeholder="08xxxxxxxxxx"
-                    class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]"
+                    class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border font-mono text-sm focus:outline-none focus:ring-2 {fieldErrors.no_hp
+                      ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                   />
                 </div>
+                {#if fieldErrors.no_hp}
+                  <p class="text-xs text-rose-700 mt-1">{fieldErrors.no_hp}</p>
+                {/if}
               </div>
 
               <div>
                 <div class="flex items-center justify-between mb-1.5">
-                  <span class="block text-xs sm:text-sm font-semibold text-ink">Tanggal Lahir</span>
+                  <span class="block text-xs sm:text-sm font-semibold text-ink">
+                    Tanggal Lahir <span class="text-rose-600">*</span>
+                  </span>
                   {#if usiaPasien !== null}
                     <span
                       class="px-2 py-0.5 rounded-full bg-sky-50 text-[#0D4A8C] text-[11px] font-bold"
@@ -743,21 +965,26 @@
                   bind:value={form.tanggal_lahir}
                   showAge={false}
                   invalid={tanggalLahirTidakValid}
+                  onchange={() => clearFieldFeedback('tanggal_lahir')}
                 />
-                {#if tanggalLahirTidakValid}
+                {#if fieldErrors.tanggal_lahir}
+                  <p class="text-xs text-rose-700 mt-1.5">{fieldErrors.tanggal_lahir}</p>
+                {:else if tanggalLahirTidakValid}
                   <p class="text-xs text-rose-700 mt-1.5">Tanggal lahir tidak valid. Gunakan tanggal sebelum hari ini.</p>
                 {/if}
               </div>
 
               <div>
-                <span class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">Jenis Kelamin</span>
+                <span class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">
+                  Jenis Kelamin <span class="text-rose-600">*</span>
+                </span>
                 <div class="grid grid-cols-2 gap-2.5">
                   {#each ['Laki-laki', 'Perempuan'] as gender}
                     <button
                       type="button"
                       onclick={() => {
                         form.jenis_kelamin = gender;
-                        clearSuccess();
+                        clearFieldFeedback('jenis_kelamin');
                       }}
                       class="py-2.5 px-3.5 rounded-xl border text-sm font-semibold transition-all {form.jenis_kelamin === gender
                         ? 'bg-[#0D4A8C] text-white border-[#0D4A8C] shadow-xs'
@@ -767,37 +994,47 @@
                     </button>
                   {/each}
                 </div>
+                {#if fieldErrors.jenis_kelamin}
+                  <p class="text-xs text-rose-700 mt-1">{fieldErrors.jenis_kelamin}</p>
+                {/if}
               </div>
             </div>
 
             <div>
               <label for="akun-alamat" class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">
-                Alamat Domisili
+                Alamat Domisili <span class="text-rose-600">*</span>
               </label>
               <div class="relative">
                 <MapPin class="w-4 h-4 text-muted absolute left-3.5 top-3" />
                 <textarea
                   id="akun-alamat"
                   rows="2"
+                  required
+                  aria-invalid={Boolean(fieldErrors.alamat)}
                   bind:value={form.alamat}
-                  oninput={clearSuccess}
-                  class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]"
+                  oninput={() => clearFieldFeedback('alamat')}
+                  class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 {fieldErrors.alamat
+                    ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                 ></textarea>
               </div>
+              {#if fieldErrors.alamat}
+                <p class="text-xs text-rose-700 mt-1">{fieldErrors.alamat}</p>
+              {/if}
             </div>
           </section>
         {/if}
 
         <!-- Bagian 2B: Informasi Kepegawaian & Unit Tugas (Admin Loket, Dokter, Apoteker) -->
-        {#if user.role !== 'pasien'}
+        {#if currentRole !== 'pasien'}
           <section class="space-y-4 pt-6 border-t border-slate-200/80">
             <div class="flex items-center gap-2.5">
               <span
                 class="w-8 h-8 rounded-xl border flex items-center justify-center {meta.accentSoft}"
               >
-                {#if user.role === 'dokter'}
+                {#if currentRole === 'dokter'}
                   <Stethoscope class="w-4 h-4" />
-                {:else if user.role === 'apoteker'}
+                {:else if currentRole === 'apoteker'}
                   <Pill class="w-4 h-4" />
                 {:else}
                   <ClipboardList class="w-4 h-4" />
@@ -806,9 +1043,9 @@
               <div>
                 <h2 class="text-sm font-bold text-ink">Informasi Kepegawaian & Unit Tugas</h2>
                 <p class="text-xs text-muted">
-                  {#if user.role === 'dokter'}
+                  {#if currentRole === 'dokter'}
                     Menentukan daftar antrean pasien dan katalog obat khusus poliklinik Anda.
-                  {:else if user.role === 'apoteker'}
+                  {:else if currentRole === 'apoteker'}
                     Identitas resmi apoteker penanggung jawab verifikasi resep dan stok obat.
                   {:else}
                     Identitas petugas administrasi loket pendaftaran dan manajemen antrean.
@@ -820,73 +1057,101 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
               <div>
                 <label for="akun-nip" class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">
-                  NIP Petugas Puskesmas
+                  NIP Petugas Puskesmas <span class="text-rose-600">*</span>
                 </label>
                 <div class="relative">
                   <Hash class="w-4 h-4 text-muted absolute left-3.5 top-3" />
                   <input
                     id="akun-nip"
                     type="text"
+                    required
+                    aria-invalid={Boolean(fieldErrors.nip)}
                     bind:value={form.nip}
-                    oninput={clearSuccess}
+                    oninput={() => clearFieldFeedback('nip')}
                     placeholder="Masukkan NIP petugas"
-                    class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]"
+                    class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border font-mono text-sm focus:outline-none focus:ring-2 {fieldErrors.nip
+                      ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                   />
                 </div>
+                {#if fieldErrors.nip}
+                  <p class="text-xs text-rose-700 mt-1">{fieldErrors.nip}</p>
+                {/if}
               </div>
 
-              {#if user.role === 'dokter'}
+              {#if currentRole === 'dokter'}
                 <div>
                   <label for="akun-str" class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">
-                    Nomor STR Dokter
+                    Nomor STR Dokter <span class="text-rose-600">*</span>
                   </label>
                   <input
                     id="akun-str"
                     type="text"
+                    required
+                    aria-invalid={Boolean(fieldErrors.nomor_str)}
                     bind:value={form.nomor_str}
-                    oninput={clearSuccess}
+                    oninput={() => clearFieldFeedback('nomor_str')}
                     placeholder="Contoh: STR-321100789012"
-                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]"
+                    class="w-full px-3.5 py-2.5 rounded-xl border font-mono text-sm focus:outline-none focus:ring-2 {fieldErrors.nomor_str
+                      ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                   />
+                  {#if fieldErrors.nomor_str}
+                    <p class="text-xs text-rose-700 mt-1">{fieldErrors.nomor_str}</p>
+                  {/if}
                 </div>
 
                 <div class="sm:col-span-2">
                   <label for="akun-poli" class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">
-                    Poliklinik Bertugas
+                    Poliklinik Bertugas <span class="text-rose-600">*</span>
                   </label>
                   <div class="relative">
                     <Building2 class="w-4 h-4 text-tealMed absolute left-3.5 top-3" />
                     <select
                       id="akun-poli"
+                      required
+                      aria-invalid={Boolean(fieldErrors.poli)}
                       bind:value={form.poli}
-                      onchange={clearSuccess}
-                      class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]"
+                      onchange={() => clearFieldFeedback('poli')}
+                      class="w-full pl-10 pr-3.5 py-2.5 rounded-xl border bg-white text-sm font-medium focus:outline-none focus:ring-2 {fieldErrors.poli
+                        ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                        : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                     >
                       <option value="Poli Umum">Poli Umum</option>
                       <option value="Poli Gigi">Poli Gigi</option>
                       <option value="Poli KIA">Poli KIA</option>
                     </select>
                   </div>
+                  {#if fieldErrors.poli}
+                    <p class="text-xs text-rose-700 mt-1">{fieldErrors.poli}</p>
+                  {/if}
                 </div>
               {/if}
 
-              {#if user.role === 'apoteker'}
+              {#if currentRole === 'apoteker'}
                 <div>
                   <label for="akun-sika" class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">
-                    Nomor SIKA Apoteker
+                    Nomor SIKA Apoteker <span class="text-rose-600">*</span>
                   </label>
                   <input
                     id="akun-sika"
                     type="text"
+                    required
+                    aria-invalid={Boolean(fieldErrors.nomor_sika)}
                     bind:value={form.nomor_sika}
-                    oninput={clearSuccess}
+                    oninput={() => clearFieldFeedback('nomor_sika')}
                     placeholder="Contoh: SIKA-25418812"
-                    class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]"
+                    class="w-full px-3.5 py-2.5 rounded-xl border font-mono text-sm focus:outline-none focus:ring-2 {fieldErrors.nomor_sika
+                      ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                      : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                   />
+                  {#if fieldErrors.nomor_sika}
+                    <p class="text-xs text-rose-700 mt-1">{fieldErrors.nomor_sika}</p>
+                  {/if}
                 </div>
               {/if}
 
-              {#if user.role === 'admin_loket'}
+              {#if currentRole === 'admin_loket'}
                 <div>
                   <label for="akun-unit-loket" class="block text-xs sm:text-sm font-semibold text-ink mb-1.5">
                     Unit Kerja Operasional
@@ -933,10 +1198,13 @@
                 <input
                   id="akun-pass"
                   type={showNewPassword ? 'text' : 'password'}
+                  aria-invalid={Boolean(fieldErrors.new_password)}
                   bind:value={form.new_password}
-                  oninput={clearSuccess}
+                  oninput={() => clearFieldFeedback('new_password')}
                   placeholder="Minimal 6 karakter"
-                  class="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]"
+                  class="w-full pl-10 pr-10 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 {fieldErrors.new_password
+                    ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
+                    : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                 />
                 <button
                   type="button"
@@ -951,6 +1219,9 @@
                   {/if}
                 </button>
               </div>
+              {#if fieldErrors.new_password}
+                <p class="text-xs text-rose-700 mt-1">{fieldErrors.new_password}</p>
+              {/if}
             </div>
 
             <div>
@@ -969,11 +1240,12 @@
                 <input
                   id="akun-pass2"
                   type={showConfirmPassword ? 'text' : 'password'}
+                  aria-invalid={Boolean(fieldErrors.konfirmasi_password || passwordMismatch)}
                   bind:value={form.konfirmasi_password}
-                  oninput={clearSuccess}
+                  oninput={() => clearFieldFeedback('konfirmasi_password')}
                   placeholder="Ulangi kata sandi baru"
-                  class="w-full pl-10 pr-10 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 {passwordMismatch
-                    ? 'border-rose-400 focus:ring-rose-500/20 focus:border-rose-500'
+                  class="w-full pl-10 pr-10 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 {fieldErrors.konfirmasi_password || passwordMismatch
+                    ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-500/20 focus:border-rose-500'
                     : 'border-slate-300 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C]'}"
                 />
                 <button
@@ -989,6 +1261,9 @@
                   {/if}
                 </button>
               </div>
+              {#if fieldErrors.konfirmasi_password}
+                <p class="text-xs text-rose-700 mt-1">{fieldErrors.konfirmasi_password}</p>
+              {/if}
             </div>
           </div>
         </section>

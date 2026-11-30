@@ -166,7 +166,10 @@ function buatLingkunganDom({
   setGlobal('CSS', {
     supports: (prop, val) => prop === 'scrollbar-gutter' && val === 'stable' && scrollbarGutterSupport,
   });
-  setGlobal('getComputedStyle', () => ({ scrollPaddingTop }));
+  setGlobal('getComputedStyle', (el) => ({
+    scrollPaddingTop,
+    scrollMarginTop: el?.scrollMarginTop ?? '0px',
+  }));
   setGlobal('requestAnimationFrame', (cb) => {
     const id = ++rafId;
     rafQueue.set(id, cb);
@@ -182,12 +185,13 @@ function buatLingkunganDom({
     for (const [, cb] of entries) cb(timestamp);
   }
 
-  function registerTarget(id, { top = 600, tagName = 'SECTION' } = {}) {
+  function registerTarget(id, { top = 600, tagName = 'SECTION', scrollMarginTop = '0px' } = {}) {
     const attrs = new Map();
     const elListeners = new Map();
     const el = {
       id,
       tagName,
+      scrollMarginTop,
       focused: false,
       getBoundingClientRect: () => ({ top }),
       hasAttribute: (name) => attrs.has(name),
@@ -236,7 +240,7 @@ describe('Smooth scrolling & modal scroll lock (MediPath v3)', () => {
     scrollMod?.destroySmoothScroll?.();
   });
 
-  it('menghitung offset dari parameter eksplisit maupun scroll-padding-top halaman', () => {
+  it('menghitung offset dari parameter eksplisit, scroll-padding-top, maupun scroll-margin-top target', () => {
     const env = buatLingkunganDom({ scrollPaddingTop: '104px' });
     env.win.scrollY = 200;
     const target = env.registerTarget('jadwal-poli', { top: 500 });
@@ -245,6 +249,15 @@ describe('Smooth scrolling & modal scroll lock (MediPath v3)', () => {
     scrollMod.scrollToEl(target);
     assert.equal(env.scrollCalls.at(-1).y, 596);
     assert.equal(env.scrollCalls.at(-1).behavior, 'smooth');
+
+    // Target dengan scrollMarginTop lebih besar (144px) -> 500 + 200 - 144 = 556
+    env.win.scrollY = 200;
+    const targetDenganMargin = env.registerTarget('riwayat-poli', {
+      top: 500,
+      scrollMarginTop: '144px',
+    });
+    scrollMod.scrollToEl(targetDenganMargin);
+    assert.equal(env.scrollCalls.at(-1).y, 556);
 
     // Dengan offset eksplisit -132 -> jarakAtas = 132 -> 500 + 200 - 132 = 568
     env.win.scrollY = 200;
@@ -283,6 +296,18 @@ describe('Smooth scrolling & modal scroll lock (MediPath v3)', () => {
     env.win.dispatchEvent('wheel');
     env.flushRaf(performance.now() + 600);
     assert.equal(env.win.scrollY, posisiSebelumInterupsi);
+
+    // Kontainer gulir internal tanpa box.scrollTo tetap berjalan lewat cadangan animasiRaf
+    const box = {
+      scrollTop: 0,
+      scrollHeight: 600,
+      clientHeight: 200,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    scrollMod.scrollBoxTo(box, 240);
+    env.flushRaf(performance.now() + 800);
+    assert.equal(box.scrollTop, 240);
   });
 
   it('mematikan animasi gulir ketika prefers-reduced-motion: reduce aktif', () => {

@@ -1,11 +1,22 @@
 <script>
   import { onMount, untrack } from 'svelte';
-  import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from '@lucide/svelte';
+  import { CheckCircle2, AlertCircle, AlertTriangle, Info, Volume2, X } from '@lucide/svelte';
   import { dismissToast } from '../lib/toast.svelte.js';
 
   let { item } = $props();
 
   const TOAST_VARIANTS = {
+    call: {
+      defaultTitle: 'Panggilan Antrean',
+      badgeLabel: 'Panggilan',
+      icon: Volume2,
+      cardRingClass: 'border-sky-300/90 ring-[#0D4A8C]/15',
+      glowClass: 'from-sky-400/25 via-cyan-300/10 to-transparent',
+      iconWrapClass:
+        'bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white shadow-sm shadow-[#0D4A8C]/30 ring-1 ring-white/40',
+      badgeClass: 'bg-sky-100 text-[#0D4A8C] border-sky-300/90',
+      progressClass: 'bg-gradient-to-r from-[#072448] via-[#0D4A8C] to-[#0277BD]',
+    },
     success: {
       defaultTitle: 'Berhasil',
       badgeLabel: 'Selesai',
@@ -52,7 +63,7 @@
     },
   };
 
-  const durationMs = untrack(() => item.duration || 4200);
+  const durationMs = untrack(() => item.duration ?? 4500);
   const variant = untrack(() => TOAST_VARIANTS[item.type] || TOAST_VARIANTS.info);
   const Icon = variant.icon;
 
@@ -64,15 +75,21 @@
   let remaining = durationMs;
   let startedAt = Date.now();
   let timer;
+  let closeTimer;
+  let closing = false;
   let touchStartX = 0;
   let touchStartY = 0;
 
   function triggerClose() {
+    if (closing) return;
+    closing = true;
+    clearTimeout(timer);
     visible = false;
-    setTimeout(() => dismissToast(item.id), 240);
+    closeTimer = setTimeout(() => dismissToast(item.id), 240);
   }
 
   function startTimer() {
+    if (durationMs <= 0 || closing) return;
     if (remaining <= 0) {
       triggerClose();
       return;
@@ -83,7 +100,9 @@
 
   function pauseTimer() {
     clearTimeout(timer);
-    remaining = Math.max(0, remaining - (Date.now() - startedAt));
+    if (durationMs > 0) {
+      remaining = Math.max(0, remaining - (Date.now() - startedAt));
+    }
   }
 
   onMount(() => {
@@ -92,22 +111,24 @@
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
+      clearTimeout(closeTimer);
     };
   });
 
   function handleEnter() {
-    if (paused) return;
+    if (paused || closing) return;
     paused = true;
     pauseTimer();
   }
 
   function handleLeave() {
-    if (!paused) return;
+    if (!paused || closing) return;
     paused = false;
     startTimer();
   }
 
   function handleTouchStart(e) {
+    if (closing) return;
     const t = e.touches?.[0];
     if (!t) return;
     touchStartX = t.clientX;
@@ -151,7 +172,7 @@
   style={dragging || dragX !== 0
     ? `transform: translateX(${dragX}px); opacity: ${Math.max(0.25, 1 - Math.abs(dragX) / 220)};`
     : undefined}
-  class="pointer-events-auto group relative overflow-hidden rounded-[22px] bg-white/90 backdrop-blur-xl border ring-1 shadow-[0_18px_38px_-12px_rgba(7,36,72,0.18),0_4px_12px_-2px_rgba(7,36,72,0.06)] px-3.5 py-3.5 select-none {variant.cardRingClass} {dragging
+  class="pointer-events-auto shrink-0 group relative overflow-hidden rounded-[22px] bg-white/95 backdrop-blur-xl border ring-1 shadow-[0_18px_38px_-12px_rgba(7,36,72,0.18),0_4px_12px_-2px_rgba(7,36,72,0.06)] px-3.5 py-3.5 select-none {variant.cardRingClass} {dragging
     ? 'transition-none'
     : 'transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'} {visible
     ? 'translate-y-0 translate-x-0 scale-100 opacity-100'
@@ -174,8 +195,8 @@
     </span>
 
     <div class="flex-1 min-w-0 pt-0.5">
-      <div class="flex items-center gap-2">
-        <p class="font-heading text-[13.5px] font-bold text-[#072448] leading-snug truncate">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p class="font-heading text-[13.5px] font-bold text-[#072448] leading-snug break-words">
           {item.title || variant.defaultTitle}
         </p>
         <span
@@ -200,15 +221,17 @@
   </div>
 
   <!-- Bilah progres hitung mundur -->
-  <div
-    aria-hidden="true"
-    class="absolute inset-x-3 bottom-0 h-[3px] rounded-full bg-slate-200/55 overflow-hidden motion-reduce:hidden"
-  >
-    <span
-      class="toast-progress block h-full w-full origin-left rounded-full {variant.progressClass}"
-      style="animation-duration: {durationMs}ms; animation-play-state: {paused ? 'paused' : 'running'};"
-    ></span>
-  </div>
+  {#if durationMs > 0}
+    <div
+      aria-hidden="true"
+      class="absolute inset-x-3 bottom-0 h-[3px] rounded-full bg-slate-200/55 overflow-hidden motion-reduce:hidden"
+    >
+      <span
+        class="toast-progress block h-full w-full origin-left rounded-full {variant.progressClass}"
+        style="animation-duration: {durationMs}ms; animation-play-state: {paused ? 'paused' : 'running'};"
+      ></span>
+    </div>
+  {/if}
 </div>
 
 <style>

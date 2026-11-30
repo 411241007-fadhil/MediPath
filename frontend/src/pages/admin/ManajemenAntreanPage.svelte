@@ -120,6 +120,7 @@
   let updatingId = $state(null);
   let loadSeq = 0;
   let activeLoadSeq = 0;
+  let activeStatusToastId = null;
 
   // State Modal Walk-In Loket (Pilihan awal kosong, tidak terisi otomatis)
   let showWalkInModal = $state(false);
@@ -401,6 +402,20 @@
     walkInErrors.keluhan = '';
   }
 
+  function tampilkanNotifTunggal(tipe, pesan, judul, durasi = 3200) {
+    if (activeStatusToastId !== null) {
+      toast.dismiss(activeStatusToastId);
+      activeStatusToastId = null;
+    }
+    if (tipe === 'success') {
+      activeStatusToastId = toast.success(pesan, judul, { duration: durasi });
+    } else if (tipe === 'warning') {
+      activeStatusToastId = toast.warning(pesan, judul, { duration: durasi });
+    } else {
+      activeStatusToastId = toast.info(pesan, judul, { duration: durasi });
+    }
+  }
+
   async function handleUbahStatus(row, statusBaru) {
     if (!row || updatingId === row.id_pendaftaran) return;
 
@@ -422,22 +437,29 @@
     }
 
     try {
-      await api.patch(`/antrean/${row.id_pendaftaran}/status`, {
+      const res = await api.patch(`/antrean/${row.id_pendaftaran}/status`, {
         status_antrean: statusBaru,
       });
 
       if (statusBaru === 'Dipanggil') {
-        toast.info(
-          `Nomor antrean ${row.no_antrean} (${row.nama_lengkap}) sedang dipanggil menuju ${row.poli_tujuan}.`,
-          'Memanggil Pasien'
+        const callSeq = Number(res.data?.call_seq || 1);
+        const sedangPanggilUlang = callSeq > 1 || row.status_antrean === 'Dipanggil';
+        // Di perangkat admin: tidak membunyikan suara panggilan dan notifikasi menimpa yang lama
+        tampilkanNotifTunggal(
+          'info',
+          `Sinyal panggilan ${sedangPanggilUlang ? `ulang (ke-${callSeq}) ` : ''}untuk ${row.no_antrean} (${row.nama_lengkap}) dikirim ke perangkat pasien.`,
+          sedangPanggilUlang ? 'Panggilan Ulang Terkirim' : 'Panggilan Terkirim',
+          2400
         );
       } else if (statusBaru === 'Diperiksa') {
-        toast.success(
-          `Pasien ${row.nama_lengkap} (${row.no_antrean}) diarahkan masuk ke ${row.poli_tujuan}.`,
+        tampilkanNotifTunggal(
+          'success',
+          `Pasien ${row.nama_lengkap} (${row.no_antrean}) ditandai sedang diperiksa di ${row.poli_tujuan}.`,
           'Masuk Ruang Poliklinik'
         );
       } else if (statusBaru === 'Batal') {
-        toast.warning(
+        tampilkanNotifTunggal(
+          'warning',
           `Antrean ${row.no_antrean} (${row.nama_lengkap}) telah dibatalkan.`,
           'Antrean Dibatalkan'
         );
@@ -754,8 +776,8 @@
                       <StatusBadge status={row.status_antrean} />
                     </td>
                     <td class="px-4 py-3.5 text-right">
-                      <div class="inline-flex items-center justify-end gap-2">
-                        {#if row.status_antrean === 'Menunggu'}
+                      <div class="inline-flex flex-wrap items-center justify-end gap-2">
+                        {#if ['Menunggu', 'Dipanggil'].includes(row.status_antrean)}
                           <button
                             type="button"
                             disabled={isRowUpdating}
@@ -763,11 +785,9 @@
                             class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-sky-50 text-[#0D4A8C] border border-sky-200/90 hover:bg-[#0277BD] hover:text-white hover:border-[#0277BD] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-50"
                           >
                             <Volume2 class="w-3.5 h-3.5" />
-                            <span>Panggil</span>
+                            <span>{row.status_antrean === 'Dipanggil' ? 'Panggil Ulang' : 'Panggil'}</span>
                           </button>
-                        {/if}
 
-                        {#if ['Menunggu', 'Dipanggil'].includes(row.status_antrean)}
                           <button
                             type="button"
                             disabled={isRowUpdating}

@@ -1,134 +1,376 @@
 export const toastState = $state({
   toasts: [],
   confirmDialog: null,
-  soundEnabled: true,
 });
 
-let audioCtx = null;
-let audioUnlocked = false;
+let muted = $state(false);
+let nextId = 1;
+let sharedAudioCtx = null;
+let audioUnlockBound = false;
+let lastPlayedKey = '';
+let lastPlayedAt = 0;
+let lastWarningAt = 0;
+
+const MAX_VISIBLE_TOASTS = 3;
+const toastTimers = new Map();
+
+const SOUND_FILES = {
+  call: '/sounds/panggil-pasien.mp3',
+  warning: '/sounds/toast-warning.mp3',
+};
+
+const preloadedTracks = {
+  call: { audio: null, ready: false, failed: false },
+  warning: { audio: null, ready: false, failed: false },
+};
+
+function initPreloadedAudio() {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+
+  for (const key of ['call', 'warning']) {
+    const track = preloadedTracks[key];
+    if (track.audio || track.failed) continue;
+
+    try {
+      const audio = new Audio(SOUND_FILES[key]);
+      audio.preload = 'auto';
+      audio.volume = key === 'call' ? 0.92 : 0.82;
+
+      const markReady = () => {
+        track.ready = true;
+        track.failed = false;
+      };
+
+      audio.addEventListener('loadeddata', markReady, { once: true });
+      audio.addEventListener('canplaythrough', markReady, { once: true });
+      audio.addEventListener(
+        'error',
+        () => {
+          track.ready = false;
+          track.failed = true;
+        },
+        { once: true }
+      );
+
+      track.audio = audio;
+      audio.load();
+    } catch {
+      track.failed = true;
+    }
+  }
+}
 
 function getAudioContext() {
   if (typeof window === 'undefined') return null;
-  if (!audioCtx) {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (AudioCtx) {
-      audioCtx = new AudioCtx();
-    }
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new AudioCtx();
   }
-  return audioCtx;
+  return sharedAudioCtx;
 }
 
-// Buka kunci AudioContext pada interaksi pertama pengguna agar suara lancar di Chrome Android / iOS
-if (typeof window !== 'undefined') {
-  const unlockAudio = () => {
-    if (audioUnlocked) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
-    }
-    audioUnlocked = true;
-    window.removeEventListener('pointerdown', unlockAudio);
-    window.removeEventListener('keydown', unlockAudio);
-  };
-
-  window.addEventListener('pointerdown', unlockAudio, { passive: true });
-  window.addEventListener('keydown', unlockAudio, { passive: true });
-}
-
-function playTone(ctx, { freq, endFreq, start = 0, duration = 0.24, type = 'sine', gain = 0.075, filterFreq = null }) {
-  const now = ctx.currentTime + start;
-  const osc = ctx.createOscillator();
-  const amp = ctx.createGain();
-
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, now);
-  if (endFreq) {
-    osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration * 0.7);
-  }
-
-  amp.gain.setValueAtTime(0.0001, now);
-  amp.gain.exponentialRampToValueAtTime(gain, now + 0.014);
-  amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-  if (filterFreq) {
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(filterFreq, now);
-    osc.connect(filter);
-    filter.connect(amp);
-  } else {
-    osc.connect(amp);
-  }
-
-  amp.connect(ctx.destination);
-  osc.start(now);
-  osc.stop(now + duration + 0.02);
-}
-
-export function playToastSound(type = 'info') {
-  if (!toastState.soundEnabled) return;
+function runWithAudioContext(fn) {
   const ctx = getAudioContext();
   if (!ctx) return;
 
+  if (ctx.state === 'running') {
+    fn(ctx);
+    return;
+  }
+
   if (ctx.state === 'suspended') {
-    ctx.resume().catch(() => {});
+    ctx
+      .resume()
+      .then(() => {
+        if (ctx.state === 'running') {
+          fn(ctx);
+        }
+      })
+      .catch(() => {});
   }
+}
 
-  try {
-    if (type === 'success') {
-      // Nada naik harmonis (D5 -> A5)
-      playTone(ctx, { freq: 587.33, start: 0, duration: 0.2, type: 'sine', gain: 0.07 });
-      playTone(ctx, { freq: 880, start: 0.085, duration: 0.3, type: 'sine', gain: 0.08 });
-    } else if (type === 'warning') {
-      // Ketukan ganda lembut (A4 -> G4)
-      playTone(ctx, { freq: 440, start: 0, duration: 0.16, type: 'triangle', gain: 0.065, filterFreq: 1300 });
-      playTone(ctx, { freq: 392, start: 0.13, duration: 0.22, type: 'triangle', gain: 0.065, filterFreq: 1300 });
-    } else if (type === 'error') {
-      // Nada rendah bulat tidak menusuk (E4 -> C4)
-      playTone(ctx, { freq: 329.63, start: 0, duration: 0.18, type: 'triangle', gain: 0.08, filterFreq: 850 });
-      playTone(ctx, { freq: 261.63, start: 0.12, duration: 0.28, type: 'triangle', gain: 0.085, filterFreq: 850 });
-    } else {
-      // Denting info bersih (E5 -> G5)
-      playTone(ctx, { freq: 659.25, endFreq: 783.99, start: 0, duration: 0.22, type: 'sine', gain: 0.065 });
+function bindSilentAudioWarmup() {
+  if (typeof window === 'undefined' || audioUnlockBound) return;
+  audioUnlockBound = true;
+  initPreloadedAudio();
+
+  const warmup = () => {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
     }
-  } catch {
-    // Abaikan jika browser membatasi audio sebelum interaksi pertama
-  }
+
+    for (const key of ['call', 'warning']) {
+      const track = preloadedTracks[key];
+      if (!track.audio || track.failed) continue;
+      if (!track.ready) {
+        track.audio.load();
+        continue;
+      }
+      try {
+        const prevMuted = track.audio.muted;
+        track.audio.muted = true;
+        const p = track.audio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            track.audio.pause();
+            track.audio.currentTime = 0;
+            track.audio.muted = prevMuted;
+          }).catch(() => {
+            track.audio.muted = prevMuted;
+          });
+        }
+      } catch {
+        // Abaikan jika browser menunda pemutaran
+      }
+    }
+
+    window.removeEventListener('pointerdown', warmup, true);
+    window.removeEventListener('keydown', warmup, true);
+  };
+
+  window.addEventListener('pointerdown', warmup, { passive: true, capture: true });
+  window.addEventListener('keydown', warmup, { passive: true, capture: true });
 }
 
-export function setToastSound(enabled) {
-  toastState.soundEnabled = Boolean(enabled);
+bindSilentAudioWarmup();
+
+function playGlassyChime(ctx, { freq, start, duration, peak = 0.24 }) {
+  const oscMain = ctx.createOscillator();
+  const oscOvertone = ctx.createOscillator();
+  const filter = ctx.createBiquadFilter();
+  const gainMain = ctx.createGain();
+  const gainOvertone = ctx.createGain();
+
+  oscMain.type = 'sine';
+  oscMain.frequency.setValueAtTime(freq, start);
+
+  oscOvertone.type = 'sine';
+  oscOvertone.frequency.setValueAtTime(freq * 2, start);
+
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(3400, start);
+  filter.frequency.exponentialRampToValueAtTime(1600, start + duration);
+
+  gainMain.gain.setValueAtTime(0.0001, start);
+  gainMain.gain.linearRampToValueAtTime(peak, start + 0.006);
+  gainMain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+  gainOvertone.gain.setValueAtTime(0.0001, start);
+  gainOvertone.gain.linearRampToValueAtTime(peak * 0.22, start + 0.005);
+  gainOvertone.gain.exponentialRampToValueAtTime(0.0001, start + duration * 0.45);
+
+  oscMain.connect(filter);
+  oscOvertone.connect(gainOvertone);
+  gainOvertone.connect(filter);
+  filter.connect(gainMain);
+  gainMain.connect(ctx.destination);
+
+  oscMain.start(start);
+  oscOvertone.start(start);
+
+  const stopAt = start + duration + 0.03;
+  oscMain.stop(stopAt);
+  oscOvertone.stop(stopAt);
 }
 
-function pushToast(type, message, title, duration = 4200, options = {}) {
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  toastState.toasts = [...toastState.toasts.slice(-3), { id, type, message, title, duration }];
-  if (!options.silent) {
-    playToastSound(type);
-  }
-}
-
-export function dismissToast(id) {
-  toastState.toasts = toastState.toasts.filter((t) => t.id !== id);
-}
-
-export const toast = {
-  success: (message, title, options) => pushToast('success', message, title, 4000, options),
-  error: (message, title, options) => pushToast('error', message, title, 5200, options),
-  warning: (message, title, options) => pushToast('warning', message, title, 4800, options),
-  info: (message, title, options) => pushToast('info', message, title, 4000, options),
-};
-
-export function confirm(options) {
-  const config = typeof options === 'string' ? { message: options } : options;
-  return new Promise((resolve) => {
-    toastState.confirmDialog = { ...config, resolve };
+// Suara 1: Panggil Pasien (denting 2-nada naik bersih G5 -> C6)
+function synthesizeCallBell() {
+  runWithAudioContext((ctx) => {
+    const now = ctx.currentTime + 0.005;
+    playGlassyChime(ctx, { freq: 783.99, start: now, duration: 0.34, peak: 0.25 });
+    playGlassyChime(ctx, { freq: 1046.5, start: now + 0.135, duration: 0.62, peak: 0.28 });
   });
 }
 
-export function resolveConfirm(result) {
-  const dlg = toastState.confirmDialog;
-  if (dlg?.resolve) dlg.resolve(result);
-  toastState.confirmDialog = null;
+// Suara 2: Warning (denting 2-nada singkat F5 -> D5)
+function synthesizeWarningChime() {
+  runWithAudioContext((ctx) => {
+    const now = ctx.currentTime + 0.005;
+    playGlassyChime(ctx, { freq: 698.46, start: now, duration: 0.22, peak: 0.2 });
+    playGlassyChime(ctx, { freq: 587.33, start: now + 0.125, duration: 0.34, peak: 0.22 });
+  });
 }
+
+function playTwoSoundsOnly(type, options = {}) {
+  if (muted || options.silent === true || options.sound === false) return;
+  if (type !== 'call' && type !== 'warning') return;
+
+  const nowMs = Date.now();
+  if (lastPlayedKey === type && nowMs - lastPlayedAt < 350) return;
+  lastPlayedKey = type;
+  lastPlayedAt = nowMs;
+
+  const fallbackFn = type === 'call' ? synthesizeCallBell : synthesizeWarningChime;
+  const track = preloadedTracks[type];
+
+  if (track?.audio && track.ready && !track.failed) {
+    try {
+      track.audio.pause();
+      track.audio.currentTime = 0;
+      const p = track.audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => fallbackFn());
+      }
+      return;
+    } catch {
+      fallbackFn();
+      return;
+    }
+  }
+
+  fallbackFn();
+}
+
+function clearToastTimer(id) {
+  const timerId = toastTimers.get(id);
+  if (timerId !== undefined && typeof window !== 'undefined') {
+    window.clearTimeout(timerId);
+  }
+  toastTimers.delete(id);
+}
+
+export function dismissToast(id) {
+  clearToastTimer(id);
+  toastState.toasts = toastState.toasts.filter((t) => t.id !== id);
+}
+
+function push(type, message, title = '', options = {}) {
+  const nowMs = Date.now();
+
+  // Jika beberapa warning dipicu serentak dalam satu klik validasi (< 150 ms),
+  // pertahankan warning pertama agar kartu tidak menumpuk.
+  if (type === 'warning') {
+    const existingWarning = toastState.toasts.find((t) => t.type === 'warning');
+    if (existingWarning && nowMs - lastWarningAt < 150) {
+      return existingWarning.id;
+    }
+    lastWarningAt = nowMs;
+  }
+
+  const id = nextId++;
+  const duration = options.duration ?? (type === 'call' ? 8500 : 4500);
+  const item = {
+    id,
+    type,
+    variant: type,
+    title,
+    message,
+    duration,
+  };
+
+  // Bersihkan duplikat identik serta ganti toast call/warning aktif sebelumnya agar tidak menumpuk
+  const filtered = toastState.toasts.filter((t) => {
+    const isDuplicate = t.type === type && t.title === title && t.message === message;
+    const isReplacedCall = type === 'call' && t.type === 'call';
+    const isReplacedWarning = type === 'warning' && t.type === 'warning';
+    if (isDuplicate || isReplacedCall || isReplacedWarning) {
+      clearToastTimer(t.id);
+      return false;
+    }
+    return true;
+  });
+
+  const maxKeep = type === 'call' ? Math.max(0, MAX_VISIBLE_TOASTS - 2) : MAX_VISIBLE_TOASTS - 1;
+  const dropped = filtered.slice(0, Math.max(0, filtered.length - maxKeep));
+  for (const old of dropped) {
+    clearToastTimer(old.id);
+  }
+
+  const baseToasts = filtered.slice(-maxKeep);
+  toastState.toasts = [...baseToasts, item];
+  playTwoSoundsOnly(type, options);
+
+  if (duration > 0 && typeof window !== 'undefined') {
+    const timerId = window.setTimeout(() => dismissToast(id), duration);
+    toastTimers.set(id, timerId);
+  }
+  return id;
+}
+
+export function resolveConfirm(confirmed = false) {
+  const active = toastState.confirmDialog;
+  toastState.confirmDialog = null;
+  if (active && typeof active.resolve === 'function') {
+    active.resolve(Boolean(confirmed));
+  }
+}
+
+export function confirm(arg1, arg2 = 'Konfirmasi', arg3 = {}) {
+  if (toastState.confirmDialog && typeof toastState.confirmDialog.resolve === 'function') {
+    toastState.confirmDialog.resolve(false);
+  }
+
+  const opts =
+    typeof arg1 === 'object' && arg1 !== null
+      ? arg1
+      : { message: arg1, title: arg2, ...(typeof arg3 === 'object' && arg3 !== null ? arg3 : {}) };
+
+  return new Promise((resolve) => {
+    toastState.confirmDialog = {
+      title: opts.title || 'Konfirmasi Tindakan',
+      message: opts.message || opts.desc || opts.text || 'Apakah Anda yakin ingin melanjutkan?',
+      confirmText: opts.confirmText || opts.okText || 'Ya, Lanjutkan',
+      cancelText: opts.cancelText || 'Batal',
+      variant: opts.variant || (opts.danger ? 'danger' : 'primary'),
+      danger: Boolean(opts.danger || opts.variant === 'danger'),
+      resolve,
+      onConfirm: () => resolveConfirm(true),
+      onCancel: () => resolveConfirm(false),
+    };
+  });
+}
+
+export const toast = {
+  get items() {
+    return toastState.toasts;
+  },
+  get toasts() {
+    return toastState.toasts;
+  },
+  get muted() {
+    return muted;
+  },
+  set muted(val) {
+    muted = Boolean(val);
+  },
+  toggleMute() {
+    muted = !muted;
+    return muted;
+  },
+  show(type, message, title = '', options = {}) {
+    return push(type, message, title, options);
+  },
+  call(message, title = 'Panggilan Antrean', options = {}) {
+    return push('call', message, title, options);
+  },
+  warning(message, title = 'Perhatian', options = {}) {
+    return push('warning', message, title, options);
+  },
+  warn(message, title = 'Perhatian', options = {}) {
+    return push('warning', message, title, options);
+  },
+  success(message, title = 'Berhasil', options = {}) {
+    return push('success', message, title, { ...options, silent: true });
+  },
+  error(message, title = 'Gagal', options = {}) {
+    return push('error', message, title, { ...options, silent: true });
+  },
+  info(message, title = 'Informasi', options = {}) {
+    return push('info', message, title, { ...options, silent: true });
+  },
+  confirm,
+  resolveConfirm,
+  dismiss: dismissToast,
+  remove: dismissToast,
+  clear() {
+    for (const id of toastTimers.keys()) {
+      clearToastTimer(id);
+    }
+    toastState.toasts = [];
+  },
+};
+
+export default toast;

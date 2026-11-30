@@ -140,6 +140,98 @@
     };
   });
 
+  function hasHorizontalScrollParent(target) {
+    let el = target instanceof Element ? target : null;
+    while (el && el !== document.body) {
+      if (el.scrollWidth > el.clientWidth + 4) {
+        const overflowX = window.getComputedStyle(el).overflowX;
+        if (overflowX === 'auto' || overflowX === 'scroll') return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  // Gestur swipe horizontal mobile/tablet untuk berpindah halaman pada dok bawah (Beranda <-> Daftar <-> Akun)
+  $effect(() => {
+    if (!user || items.length <= 1) return;
+
+    let startX = null;
+    let startY = 0;
+    let startTime = 0;
+
+    const onTouchStart = (e) => {
+      if (window.innerWidth >= 1024 || e.touches.length !== 1) {
+        startX = null;
+        return;
+      }
+
+      const t = e.touches[0];
+      if (!t || t.clientX < 24 || t.clientX > window.innerWidth - 24) {
+        startX = null;
+        return;
+      }
+
+      const target = e.target;
+      if (
+        target instanceof Element &&
+        (target.closest(
+          'input, textarea, select, [contenteditable="true"], [role="dialog"], [role="alert"], [role="status"], [data-no-swipe]'
+        ) ||
+          hasHorizontalScrollParent(target))
+      ) {
+        startX = null;
+        return;
+      }
+
+      startX = t.clientX;
+      startY = t.clientY;
+      startTime = Date.now();
+    };
+
+    const onTouchEnd = (e) => {
+      if (startX === null || window.innerWidth >= 1024) return;
+      const t = e.changedTouches?.[0];
+      const originX = startX;
+      startX = null;
+      if (!t || activeIndex < 0) return;
+
+      const dx = t.clientX - originX;
+      const dy = t.clientY - startY;
+      const elapsed = Date.now() - startTime;
+
+      if (elapsed > 550 || Math.abs(dx) < 68 || Math.abs(dx) < Math.abs(dy) * 1.75) {
+        return;
+      }
+
+      const nextIdx = dx < 0 ? activeIndex + 1 : activeIndex - 1;
+      const targetItem = items[nextIdx];
+      if (!targetItem) return;
+
+      if (targetItem.locked) {
+        blockedDaftar();
+        return;
+      }
+
+      navigate(targetItem.to);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    };
+
+    const onTouchCancel = () => {
+      startX = null;
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchCancel, { passive: true });
+
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchCancel);
+    };
+  });
+
   function onWindowKey(e) {
     if (alurOpen && e.key === 'Escape') alurOpen = false;
   }

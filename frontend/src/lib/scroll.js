@@ -3,9 +3,9 @@
 // Prinsip:
 // - Roda mouse/touchpad/sentuhan TIDAK dibajak. Browser memakai gulir bawaan (compositor/GPU)
 //   sehingga tetap 60fps di Chrome, Edge, Firefox, Safari, dan perangkat sentuh.
-// - Gulir terprogram (tombol "Kembali ke atas", lompat ke bagian halaman, anchor #) memakai
-//   `behavior: 'smooth'` bawaan bila browser mendukung. Browser lama (mis. Safari < 15.4)
-//   memakai animasi requestAnimationFrame sebagai cadangan.
+// - Gulir terprogram (lompat ke bagian halaman, anchor #) memakai `behavior: 'smooth'` bawaan
+//   bila browser mendukung. Browser lama (mis. Safari < 15.4) memakai animasi
+//   requestAnimationFrame sebagai cadangan.
 // - Dihentikan seketika bila pengguna menggulir sendiri, dan dimatikan bila pengguna
 //   memilih "kurangi gerakan" di sistemnya.
 
@@ -256,14 +256,16 @@ function gulirWindow(y, immediate) {
 
 // Gulir ke sebuah elemen. `offset` (px) = posisi elemen dari tepi atas layar setelah tergulir
 // (negatif berarti elemen berhenti sedikit di bawah tepi atas, mis. -88 menyisakan ruang bilah atas).
-// Tanpa `offset`, dipakai scroll-padding-top halaman.
+// Tanpa `offset`, dipakai nilai terbesar antara scroll-padding-top halaman dan scroll-margin-top elemen.
 export function scrollToEl(el, { immediate = false, offset } = {}) {
   if (!el) return;
   let jarakAtas;
   if (typeof offset === 'number') {
     jarakAtas = -offset;
   } else {
-    jarakAtas = parseFloat(getComputedStyle(rootEl()).scrollPaddingTop) || 0;
+    const paddingAtas = parseFloat(getComputedStyle(rootEl()).scrollPaddingTop) || 0;
+    const marginAtas = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+    jarakAtas = Math.max(paddingAtas, marginAtas);
   }
   const y = el.getBoundingClientRect().top + window.scrollY - jarakAtas;
   gulirWindow(y, immediate);
@@ -310,7 +312,7 @@ export function scrollBoxTo(box, top, { immediate = false } = {}) {
   if (immediate || reduced()) {
     batalkanAnimasi(box);
     box.scrollTop = tujuan;
-  } else if (bisaSmoothBawaan()) {
+  } else if (bisaSmoothBawaan() && typeof box.scrollTo === 'function') {
     box.scrollTo({ top: tujuan, behavior: 'smooth' });
   } else {
     animasiRaf(box, tujuan, { jendela: false });

@@ -8,11 +8,15 @@
 
   let visible = $state(false);
   let panelEl = $state(null);
+  let closing = false;
+  let closeTimer;
   const isDanger = $derived(dialog?.variant === 'danger');
 
   function handleChoice(result) {
+    if (closing) return;
+    closing = true;
     visible = false;
-    setTimeout(() => resolveConfirm(result), 180);
+    closeTimer = setTimeout(() => resolveConfirm(result), 180);
   }
 
   function autofocus(node) {
@@ -37,7 +41,10 @@
         if (!items.length) return;
         const first = items[0];
         const last = items[items.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        if (!panelEl.contains(document.activeElement)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && document.activeElement === first) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && document.activeElement === last) {
@@ -50,6 +57,7 @@
 
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(closeTimer);
       window.removeEventListener('keydown', onKey);
       bukaKunci();
       if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
@@ -68,7 +76,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
       onclick={() => handleChoice(false)}
-      class="fixed inset-0 bg-ink/55 transition-opacity duration-200 {visible
+      class="fixed inset-0 bg-ink/55 transition-opacity duration-200 motion-reduce:transition-none {visible
         ? 'opacity-100'
         : 'opacity-0'}"
     ></div>
