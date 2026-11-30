@@ -10,7 +10,11 @@ const { todayWib, isIsoDate } = require('../utils/tanggal');
 
 const STATUS_AKTIF = ['Menunggu', 'Dipanggil', 'Diperiksa'];
 
-// Potongan SQL resep yang dipakai dua query (antrean aktif & riwayat), ditulis sekali saja.
+// Menyimpan urutan & waktu panggilan per id_pendaftaran agar setiap klik Panggil
+// (termasuk panggil ulang) langsung terdeteksi perangkat pasien.
+const panggilanAktifMap = new Map();
+const MAX_CALL_TTL_MS = 24 * 60 * 60 * 1000;
+
 const SQL_FLAG_RESEP = `
   CASE WHEN rd.id_resep IS NOT NULL AND EXISTS (
     SELECT 1 FROM detail_resep dr WHERE dr.id_resep = rd.id_resep AND dr.is_resep_luar = 1
@@ -23,13 +27,18 @@ const SQL_FLAG_RESEP = `
 
 const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
 
-// Otomatis membatalkan antrean hari sebelumnya yang belum selesai. Dijalankan paling sering
-// sekali per menit (bukan di setiap request polling) agar beban database tetap ringan.
 let terakhirBersih = 0;
 const batalkanAntreanKedaluwarsa = async () => {
   const sekarang = Date.now();
   if (sekarang - terakhirBersih < 60 * 1000) return;
   terakhirBersih = sekarang;
+
+  for (const [idPendaftaran, meta] of panggilanAktifMap.entries()) {
+    if (sekarang - meta.called_at > MAX_CALL_TTL_MS) {
+      panggilanAktifMap.delete(idPendaftaran);
+    }
+  }
+
   await pool.query(
     `UPDATE pendaftaran SET status_antrean = 'Batal'
      WHERE tanggal_kunjungan < ? AND status_antrean IN ('Menunggu', 'Dipanggil', 'Diperiksa')`,
@@ -92,10 +101,6 @@ const daftarBerobat = async (req, res) => {
 
     const prefix = kodePoliMap[poli_tujuan] || 'U';
 
-    // Satu transaksi: kunci baris pasien -> cek duplikat -> ambil nomor tertinggi -> simpan.
-    // Karena baris pasien dikunci, klik ganda / dua request serentak dari pasien yang sama
-    // diproses bergantian; yang kedua pasti melihat antrean pertama dan ditolak (409).
-    // Nomor diulang bila bentrok (ER_DUP_ENTRY) atau deadlock, sehingga tidak ada nomor ganda.
     for (let percobaan = 0; percobaan < 4; percobaan += 1) {
       const conn = await pool.getConnection();
       try {
@@ -190,6 +195,7 @@ const getStatusPasien = async (req, res) => {
         ['Menunggu', 'Dipanggil', 'Diperiksa'].includes(aktifRows[0].status_antrean) &&
         aktifRows[0].tanggal_str < hariIni
       );
+
     if (masihBerlaku) {
       const current = aktifRows[0];
       const [aheadRows] = await pool.query(
@@ -218,6 +224,10 @@ const getStatusPasien = async (req, res) => {
         current.status_antrean === 'Dipanggil' ||
         (current.status_antrean === 'Menunggu' && sisa_antrean <= 2);
 
+      const callMeta = panggilanAktifMap.get(Number(current.id_pendaftaran));
+      const call_seq = current.status_antrean === 'Dipanggil' ? callMeta?.seq || 1 : 0;
+      const called_at = current.status_antrean === 'Dipanggil' ? callMeta?.called_at || null : null;
+
       const semuaResepLuar = toBool(current.is_semua_resep_luar);
       const isFarmasiAktif =
         current.status_antrean === 'Selesai' &&
@@ -229,7 +239,10 @@ const getStatusPasien = async (req, res) => {
 
       let pesan_notifikasi = null;
       if (current.status_antrean === 'Dipanggil') {
-        pesan_notifikasi = `Giliran Anda (${current.no_antrean}) sedang dipanggil! Silakan segera menuju ${current.poli_tujuan}.`;
+        pesan_notifikasi =
+          call_seq > 1
+            ? `Panggilan ulang ke-${call_seq} untuk nomor antrean ${current.no_antrean}! Silakan segera menuju ${current.poli_tujuan}.`
+            : `Giliran Anda (${current.no_antrean}) sedang dipanggil! Silakan segera menuju ${current.poli_tujuan}.`;
       } else if (giliran_mendekat) {
         pesan_notifikasi =
           sisa_antrean === 0
@@ -251,6 +264,8 @@ const getStatusPasien = async (req, res) => {
         antrean_berjalan,
         estimasi_menit,
         giliran_mendekat,
+        call_seq,
+        called_at,
         pesan_notifikasi,
       };
     }
@@ -333,7 +348,6 @@ const getSemuaAntrean = async (req, res) => {
 const updateStatusAntrean = async (req, res) => {
   const { id } = req.params;
   const { status_antrean } = req.body;
-  // 'Selesai' hanya ditetapkan dokter (lewat rekam medis/resep), bukan oleh loket.
   const validStatus = ['Menunggu', 'Dipanggil', 'Diperiksa', 'Batal'];
 
   if (!validStatus.includes(status_antrean)) {
@@ -372,7 +386,24 @@ const updateStatusAntrean = async (req, res) => {
       status_antrean,
       id,
     ]);
-    return res.json({ message: `Status antrean berhasil diperbarui menjadi ${status_antrean}.` });
+
+    const idNum = Number(id);
+    let call_seq = 0;
+    if (status_antrean === 'Dipanggil') {
+      const prevCall = panggilanAktifMap.get(idNum);
+      call_seq = (prevCall?.seq || 0) + 1;
+      panggilanAktifMap.set(idNum, {
+        seq: call_seq,
+        called_at: Date.now(),
+      });
+    } else {
+      panggilanAktifMap.delete(idNum);
+    }
+
+    return res.json({
+      message: `Status antrean berhasil diperbarui menjadi ${status_antrean}.`,
+      call_seq,
+    });
   } catch (error) {
     console.error('Error updateStatusAntrean:', error);
     return res.status(500).json({ message: 'Gagal memperbarui status antrean.' });
@@ -403,7 +434,7 @@ const updateKeluhanAwal = async (req, res) => {
   }
 };
 
-// FR-14: Admin Loket Mencari Data Pasien & Riwayat Administrasi (Tanpa Diagnosis/Resep)
+// FR-14: Admin Loket Mencari Data Pasien & Riwayat Administrasi
 const cariDataPasien = async (req, res) => {
   const { q = '' } = req.query;
   try {
