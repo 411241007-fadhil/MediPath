@@ -16,25 +16,29 @@ const toastTimers = new Map();
 
 const SOUND_FILES = {
   call: '/sounds/panggil-pasien.mp3',
+  farmasi: '/sounds/obat-siap.mp3',
   warning: '/sounds/toast-warning.mp3',
 };
 
+const SOUND_KEYS = Object.keys(SOUND_FILES);
+
 const preloadedTracks = {
   call: { audio: null, ready: false, failed: false },
+  farmasi: { audio: null, ready: false, failed: false },
   warning: { audio: null, ready: false, failed: false },
 };
 
 function initPreloadedAudio() {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
 
-  for (const key of ['call', 'warning']) {
+  for (const key of SOUND_KEYS) {
     const track = preloadedTracks[key];
     if (track.audio || track.failed) continue;
 
     try {
       const audio = new Audio(SOUND_FILES[key]);
       audio.preload = 'auto';
-      audio.volume = key === 'call' ? 0.92 : 0.82;
+      audio.volume = key === 'warning' ? 0.82 : 0.92;
 
       const markReady = () => {
         track.ready = true;
@@ -102,7 +106,7 @@ function bindSilentAudioWarmup() {
       ctx.resume().catch(() => {});
     }
 
-    for (const key of ['call', 'warning']) {
+    for (const key of SOUND_KEYS) {
       const track = preloadedTracks[key];
       if (!track.audio || track.failed) continue;
       if (!track.ready) {
@@ -176,7 +180,7 @@ function playGlassyChime(ctx, { freq, start, duration, peak = 0.24 }) {
   oscOvertone.stop(stopAt);
 }
 
-// Suara 1: Panggil Pasien (denting 2-nada naik bersih G5 -> C6)
+// Suara 1: Panggil Pasien Poli (denting 2-nada naik bersih G5 -> C6)
 function synthesizeCallBell() {
   runWithAudioContext((ctx) => {
     const now = ctx.currentTime + 0.005;
@@ -185,7 +189,17 @@ function synthesizeCallBell() {
   });
 }
 
-// Suara 2: Warning (denting 2-nada singkat F5 -> D5)
+// Suara 2: Obat Farmasi Siap Diambil (denting 3-nada naik F5 -> A5 -> C6)
+function synthesizeFarmasiChime() {
+  runWithAudioContext((ctx) => {
+    const now = ctx.currentTime + 0.005;
+    playGlassyChime(ctx, { freq: 698.46, start: now, duration: 0.26, peak: 0.23 });
+    playGlassyChime(ctx, { freq: 880.0, start: now + 0.125, duration: 0.28, peak: 0.25 });
+    playGlassyChime(ctx, { freq: 1046.5, start: now + 0.255, duration: 0.58, peak: 0.28 });
+  });
+}
+
+// Suara 3: Warning (denting 2-nada singkat F5 -> D5)
 function synthesizeWarningChime() {
   runWithAudioContext((ctx) => {
     const now = ctx.currentTime + 0.005;
@@ -194,17 +208,24 @@ function synthesizeWarningChime() {
   });
 }
 
-function playTwoSoundsOnly(type, options = {}) {
+function playNotificationSound(type, options = {}) {
   if (muted || options.silent === true || options.sound === false) return;
-  if (type !== 'call' && type !== 'warning') return;
+
+  const soundKey = options.soundKey || type;
+  if (!SOUND_KEYS.includes(soundKey)) return;
 
   const nowMs = Date.now();
-  if (lastPlayedKey === type && nowMs - lastPlayedAt < 350) return;
-  lastPlayedKey = type;
+  if (lastPlayedKey === soundKey && nowMs - lastPlayedAt < 350) return;
+  lastPlayedKey = soundKey;
   lastPlayedAt = nowMs;
 
-  const fallbackFn = type === 'call' ? synthesizeCallBell : synthesizeWarningChime;
-  const track = preloadedTracks[type];
+  const fallbackFn =
+    soundKey === 'farmasi'
+      ? synthesizeFarmasiChime
+      : soundKey === 'call'
+        ? synthesizeCallBell
+        : synthesizeWarningChime;
+  const track = preloadedTracks[soundKey];
 
   if (track?.audio && track.ready && !track.failed) {
     try {
@@ -281,7 +302,7 @@ function push(type, message, title = '', options = {}) {
 
   const baseToasts = filtered.slice(-maxKeep);
   toastState.toasts = [...baseToasts, item];
-  playTwoSoundsOnly(type, options);
+  playNotificationSound(type, options);
 
   if (duration > 0 && typeof window !== 'undefined') {
     const timerId = window.setTimeout(() => dismissToast(id), duration);
@@ -345,6 +366,9 @@ export const toast = {
   },
   call(message, title = 'Panggilan Antrean', options = {}) {
     return push('call', message, title, options);
+  },
+  farmasi(message, title = 'Obat Farmasi Siap Diambil', options = {}) {
+    return push('call', message, title, { ...options, soundKey: 'farmasi' });
   },
   warning(message, title = 'Perhatian', options = {}) {
     return push('warning', message, title, options);

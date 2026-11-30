@@ -66,6 +66,7 @@
   const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
 
   const CALL_ANNOUNCED_STORAGE_KEY = 'medipath_last_announced_call';
+  const FARMASI_ANNOUNCED_STORAGE_KEY = 'medipath_last_announced_farmasi';
 
   function getCallEventSignature(snap) {
     if (!snap || snap.status_antrean !== 'Dipanggil') return '';
@@ -87,6 +88,31 @@
     if (!sig || typeof window === 'undefined') return;
     try {
       window.sessionStorage.setItem(CALL_ANNOUNCED_STORAGE_KEY, sig);
+    } catch {
+      // Abaikan jika storage dibatasi browser
+    }
+  }
+
+  function getFarmasiReadySignature(snap) {
+    if (!snap || snap.status_penyiapan !== 'Siap Diambil') return '';
+    return `${snap.id}:${snap.id_resep || ''}:Siap Diambil:${snap.pesan_notifikasi || ''}`;
+  }
+
+  function hasFarmasiReadyBeenAnnounced(snap) {
+    const sig = getFarmasiReadySignature(snap);
+    if (!sig || typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(FARMASI_ANNOUNCED_STORAGE_KEY) === sig;
+    } catch {
+      return false;
+    }
+  }
+
+  function markFarmasiReadyAsAnnounced(snap) {
+    const sig = getFarmasiReadySignature(snap);
+    if (!sig || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(FARMASI_ANNOUNCED_STORAGE_KEY, sig);
     } catch {
       // Abaikan jika storage dibatasi browser
     }
@@ -204,9 +230,9 @@
     }
   }
 
-  function showPatientCallToast(message, title = 'Panggilan Pemeriksaan Poli') {
+  function showPatientCallToast(message, title = 'Panggilan Pemeriksaan Poli', soundKey = 'call') {
     clearActiveCallToast();
-    activeCallToastId = toast.call(message, title);
+    activeCallToastId = toast.call(message, title, { soundKey });
   }
 
   function notifyAntreanTransition(nextAntrean, { isInitial = false, isManualRefresh = false } = {}) {
@@ -219,6 +245,7 @@
     const currentSnap = nextAntrean
       ? {
           id: nextAntrean.id_pendaftaran,
+          id_resep: nextAntrean.id_resep || null,
           status_antrean: nextAntrean.status_antrean || '',
           status_penyiapan: nextAntrean.status_penyiapan || '',
           pesan_notifikasi: nextAntrean.pesan_notifikasi || '',
@@ -227,12 +254,25 @@
         }
       : null;
 
-    // Saat halaman dibuka / berpindah dari halaman lain, hanya sinkronkan state awal
-    // tanpa membunyikan ulang status panggilan lama.
+    // Saat halaman dibuka / berpindah dari halaman lain, sinkronkan state awal tanpa
+    // membunyikan ulang status panggilan poli lama, namun tetap umumkan sekali per sesi
+    // bila obat farmasi sudah berstatus Siap Diambil dan belum pernah diumumkan.
     if (isInitial) {
       prevAntreanSnapshot = currentSnap;
       if (currentSnap?.status_antrean === 'Dipanggil') {
         markCallAsAnnounced(currentSnap);
+      }
+      if (
+        currentSnap?.status_penyiapan === 'Siap Diambil' &&
+        !hasFarmasiReadyBeenAnnounced(currentSnap)
+      ) {
+        markFarmasiReadyAsAnnounced(currentSnap);
+        showPatientCallToast(
+          currentSnap.pesan_notifikasi ||
+            `Obat untuk antrean ${nextAntrean.no_antrean} sudah siap diambil di loket farmasi.`,
+          'Obat Farmasi Siap Diambil',
+          'farmasi'
+        );
       }
       return;
     }
@@ -256,13 +296,19 @@
             `Nomor antrean ${nextAntrean.no_antrean} dipanggil! Silakan menuju ${nextAntrean.poli_tujuan}.`,
           currentSnap.call_seq > 1
             ? `Panggilan Ulang (${currentSnap.call_seq}x)`
-            : 'Panggilan Pemeriksaan Poli'
+            : 'Panggilan Pemeriksaan Poli',
+          'call'
         );
-      } else if (currentSnap.status_penyiapan === 'Siap Diambil') {
+      } else if (
+        currentSnap.status_penyiapan === 'Siap Diambil' &&
+        !hasFarmasiReadyBeenAnnounced(currentSnap)
+      ) {
+        markFarmasiReadyAsAnnounced(currentSnap);
         showPatientCallToast(
           currentSnap.pesan_notifikasi ||
             `Obat untuk antrean ${nextAntrean.no_antrean} sudah siap diambil di loket farmasi.`,
-          'Obat Farmasi Siap Diambil'
+          'Obat Farmasi Siap Diambil',
+          'farmasi'
         );
       } else if (isManualRefresh) {
         toast.info('Status antrean dan informasi poliklinik sudah paling baru.', 'Data Diperbarui');
@@ -290,14 +336,21 @@
           `Nomor antrean ${nextAntrean.no_antrean} dipanggil! Silakan masuk ke ${nextAntrean.poli_tujuan}.`,
         isRepeatCall
           ? `Panggilan Ulang (${currentSnap.call_seq}x)`
-          : 'Panggilan Pemeriksaan Poli'
+          : 'Panggilan Pemeriksaan Poli',
+        'call'
       );
       notified = true;
-    } else if (penyiapanChanged && currentSnap.status_penyiapan === 'Siap Diambil') {
+    } else if (
+      penyiapanChanged &&
+      currentSnap.status_penyiapan === 'Siap Diambil' &&
+      !hasFarmasiReadyBeenAnnounced(currentSnap)
+    ) {
+      markFarmasiReadyAsAnnounced(currentSnap);
       showPatientCallToast(
         currentSnap.pesan_notifikasi ||
           `Obat untuk antrean ${nextAntrean.no_antrean} sudah siap diambil di loket farmasi.`,
-        'Obat Farmasi Siap Diambil'
+        'Obat Farmasi Siap Diambil',
+        'farmasi'
       );
       notified = true;
     }
@@ -360,8 +413,12 @@
     }
 
     if (!notified && pesanChanged) {
-      if (currentSnap.status_penyiapan === 'Siap Diambil') {
-        showPatientCallToast(currentSnap.pesan_notifikasi, 'Pemberitahuan Penting');
+      if (
+        currentSnap.status_penyiapan === 'Siap Diambil' &&
+        !hasFarmasiReadyBeenAnnounced(currentSnap)
+      ) {
+        markFarmasiReadyAsAnnounced(currentSnap);
+        showPatientCallToast(currentSnap.pesan_notifikasi, 'Obat Farmasi Siap Diambil', 'farmasi');
       } else if (currentSnap.status_antrean !== 'Dipanggil') {
         toast.info(currentSnap.pesan_notifikasi, 'Pembaruan Antrean');
       }
