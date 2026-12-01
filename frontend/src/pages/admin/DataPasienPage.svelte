@@ -1,3 +1,4 @@
+<!-- frontend/src/pages/admin/DataPasienPage.svelte -->
 <script>
   import EmptyState from '../../components/EmptyState.svelte';
   import { untrack } from 'svelte';
@@ -17,6 +18,7 @@
     Loader2,
   } from '@lucide/svelte';
   import api from '../../lib/api.js';
+  import { mulaiPolling } from '../../lib/polling.js';
   import { stackTable } from '../../lib/stack-table.js';
   import StatusBadge from '../../components/StatusBadge.svelte';
   import { toast } from '../../lib/toast.svelte.js';
@@ -88,27 +90,12 @@
 
   let activeController = null;
   let activeIsSilent = false;
-  let pollTimer = null;
   let syncedBadgeTimer = null;
   let tablePulseTimer = null;
   let lastPayloadSignature = '';
   let isDestroyed = false;
 
-  function scheduleNextPoll() {
-    if (isDestroyed) return;
-    if (pollTimer) clearTimeout(pollTimer);
-    if (typeof document !== 'undefined' && document.hidden) return;
-
-    pollTimer = setTimeout(() => {
-      if (!editingId && !savingKeluhan) {
-        loadDataKunjungan(true, false);
-      } else {
-        scheduleNextPoll();
-      }
-    }, POLL_INTERVAL_MS);
-  }
-
-  async function loadDataKunjungan(silent = false, isManualRefresh = false) {
+  async function loadDataKunjungan(silent = false, isManualRefresh = false, externalSignal = null) {
     if (isDestroyed) return;
 
     if (silent && (refreshing || (activeController && !activeIsSilent))) {
@@ -121,6 +108,15 @@
     }
 
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
     activeController = controller;
     activeIsSilent = silent;
     const startedAt = Date.now();
@@ -185,13 +181,15 @@
         toast.error(msg);
       }
     } finally {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
       if (activeController === controller) {
         activeController = null;
         activeIsSilent = false;
         if (!isDestroyed) {
           if (!silent) loading = false;
           if (isManualRefresh) refreshing = false;
-          scheduleNextPoll();
         }
       }
     }
@@ -201,23 +199,14 @@
     isDestroyed = false;
     untrack(() => loadDataKunjungan(false, false));
 
-    function handleVisibilityChange() {
-      if (document.hidden) {
-        if (pollTimer) {
-          clearTimeout(pollTimer);
-          pollTimer = null;
-        }
-      } else if (!editingId && !savingKeluhan) {
-        loadDataKunjungan(true, false);
-      }
-    }
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const hentikanPolling = mulaiPolling(async (signal) => {
+      if (editingId || savingKeluhan) return;
+      await loadDataKunjungan(true, false, signal);
+    }, POLL_INTERVAL_MS);
 
     return () => {
       isDestroyed = true;
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (pollTimer) clearTimeout(pollTimer);
+      hentikanPolling();
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
       if (tablePulseTimer) clearTimeout(tablePulseTimer);
       if (activeController) activeController.abort();

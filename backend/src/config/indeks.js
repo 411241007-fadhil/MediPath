@@ -1,12 +1,13 @@
+// indeks.js (dengan tambahan cakupan query Admin/Loket Semua Poli & Apoteker)
 const pool = require('./database');
 
-// Indeks untuk query yang paling sering dipakai (polling status antrean tiap 3 detik, daftar loket,
-// hitung nomor antrean). Dibuat sekali, aman dijalankan berulang, dan tidak menyentuh data.
 const DAFTAR_INDEKS = [
   ['pendaftaran', 'idx_pendaftaran_poli_tgl_status', '(poli_tujuan, tanggal_kunjungan, status_antrean)'],
+  ['pendaftaran', 'idx_pendaftaran_tgl_status', '(tanggal_kunjungan, status_antrean)'],
   ['pendaftaran', 'idx_pendaftaran_pasien_tgl', '(id_pasien, tanggal_kunjungan)'],
   ['rekam_medis', 'idx_rekam_medis_pendaftaran', '(id_pendaftaran)'],
   ['resep_digital', 'idx_resep_rekam_medis', '(id_rekam_medis)'],
+  ['resep_digital', 'idx_resep_status', '(status_penyiapan)'],
   ['detail_resep', 'idx_detail_resep_resep', '(id_resep)'],
 ];
 

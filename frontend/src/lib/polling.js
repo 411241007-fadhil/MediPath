@@ -1,9 +1,9 @@
-// Penyegaran data berkala yang hemat: jeda 800 ms agar pembaruan status tampil cepat,
-// berhenti saat tab disembunyikan, dan tidak pernah menumpuk permintaan.
-export function mulaiPolling(ambilData, intervalMs = 800) {
+// polling.js (versi yang disempurnakan dengan AbortSignal)
+export function mulaiPolling(ambilData, intervalMs = 3000) {
   let berjalan = false;
   let berhenti = false;
   let timer = null;
+  let controller = null;
 
   const jadwalkanBerikutnya = () => {
     if (berhenti || document.hidden) return;
@@ -17,13 +17,17 @@ export function mulaiPolling(ambilData, intervalMs = 800) {
       clearTimeout(timer);
       timer = null;
     }
+
     berjalan = true;
+    controller = new AbortController();
+
     try {
-      await ambilData();
-    } catch {
-      // Kegagalan satu putaran tidak menghentikan polling berikutnya.
+      await ambilData(controller.signal);
+    } catch (err) {
+      // Abaikan error pembatalan maupun kegagalan jaringan sementara
     } finally {
       berjalan = false;
+      controller = null;
       jadwalkanBerikutnya();
     }
   };
@@ -47,6 +51,10 @@ export function mulaiPolling(ambilData, intervalMs = 800) {
     if (timer) {
       clearTimeout(timer);
       timer = null;
+    }
+    if (controller) {
+      controller.abort();
+      controller = null;
     }
     document.removeEventListener('visibilitychange', onVisible);
   };

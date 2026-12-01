@@ -1,3 +1,4 @@
+<!-- frontend/src/pages/admin/ManajemenAntreanPage.svelte -->
 <script>
   import EmptyState from '../../components/EmptyState.svelte';
   import { untrack } from 'svelte';
@@ -30,6 +31,8 @@
   import StatusBadge from '../../components/StatusBadge.svelte';
   import { toast, confirm } from '../../lib/toast.svelte.js';
 
+  const POLL_INTERVAL_MS = 3000;
+
   const poliWalkInOptions = [
     {
       nama: 'Poli Umum',
@@ -41,6 +44,8 @@
       idleIcon: 'bg-sky-50 text-[#0D4A8C]',
       activeBadge: 'bg-white text-[#0D4A8C] border-sky-200',
       filterActive: 'bg-[#0D4A8C] text-white border-[#0D4A8C] shadow-xs',
+      pillClass: 'bg-sky-50/90 text-[#0D4A8C] border-sky-200/90',
+      ticketClass: 'bg-sky-50 border-sky-200/90 text-[#0D4A8C]',
       previewBox: 'bg-sky-50/85 border-sky-200 text-[#0D4A8C]',
       submitBtn: 'bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C]',
     },
@@ -54,6 +59,8 @@
       idleIcon: 'bg-cyan-50 text-[#0284C7]',
       activeBadge: 'bg-white text-cyan-800 border-cyan-200',
       filterActive: 'bg-[#0284C7] text-white border-[#0284C7] shadow-xs',
+      pillClass: 'bg-cyan-50/90 text-cyan-800 border-cyan-200/90',
+      ticketClass: 'bg-cyan-50 border-cyan-200/90 text-cyan-800',
       previewBox: 'bg-cyan-50/85 border-cyan-200 text-cyan-800',
       submitBtn: 'bg-gradient-to-r from-[#0369A1] to-[#0284C7] hover:from-[#075985] hover:to-[#0369A1]',
     },
@@ -67,6 +74,8 @@
       idleIcon: 'bg-rose-50 text-rose-600',
       activeBadge: 'bg-white text-rose-700 border-rose-200',
       filterActive: 'bg-rose-600 text-white border-rose-600 shadow-xs',
+      pillClass: 'bg-rose-50/90 text-rose-700 border-rose-200/90',
+      ticketClass: 'bg-rose-50 border-rose-200/90 text-rose-700',
       previewBox: 'bg-rose-50/80 border-rose-200 text-rose-700',
       submitBtn: 'bg-rose-600 hover:bg-rose-700',
     },
@@ -98,6 +107,14 @@
         : 'text-rose-600';
   }
 
+  function isAbortError(err) {
+    return (
+      err?.name === 'AbortError' ||
+      err?.name === 'CanceledError' ||
+      err?.code === 'ERR_CANCELED'
+    );
+  }
+
   // Render modal langsung di document.body agar posisi fixed selalu terkunci ke viewport
   function portal(node) {
     document.body.appendChild(node);
@@ -118,8 +135,11 @@
   let tablePulse = $state(false);
   let apiError = $state('');
   let updatingId = $state(null);
-  let loadSeq = 0;
-  let activeLoadSeq = 0;
+
+  let activeController = null;
+  let activeIsSilent = false;
+  let lastPayloadSignature = '';
+  let isDestroyed = false;
   let activeStatusToastId = null;
 
   // State Modal Walk-In Loket (Pilihan awal kosong, tidak terisi otomatis)
@@ -151,14 +171,33 @@
   let searchDebounceTimer = null;
   let syncedBadgeTimer = null;
   let tablePulseTimer = null;
+  let searchController = null;
   let searchReqSeq = 0;
 
-  async function loadAntrean(silent = false, isManualRefresh = false) {
-    if (silent && (activeLoadSeq !== 0 || refreshing)) return;
+  async function loadAntrean(silent = false, isManualRefresh = false, externalSignal = null) {
+    if (isDestroyed) return;
+
+    if (silent && (refreshing || (activeController && !activeIsSilent))) {
+      return;
+    }
     if (isManualRefresh && refreshing) return;
 
-    const seq = ++loadSeq;
-    activeLoadSeq = seq;
+    if (activeController) {
+      activeController.abort();
+    }
+
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    activeController = controller;
+    activeIsSilent = silent;
     const startedAt = Date.now();
 
     if (isManualRefresh) {
@@ -176,19 +215,29 @@
     }
 
     try {
-      const res = await api.get('/antrean/loket?tanggal=hari-ini');
+      const res = await api.get('/antrean/loket?tanggal=hari-ini', {
+        signal: controller.signal,
+      });
+
+      if (isDestroyed || controller.signal.aborted) return;
 
       if (isManualRefresh) {
         const elapsed = Date.now() - startedAt;
         if (elapsed < 380) {
           await new Promise((resolve) => setTimeout(resolve, 380 - elapsed));
         }
+        if (isDestroyed || controller.signal.aborted) return;
       }
 
-      if (seq !== loadSeq) return;
+      const nextData = Array.isArray(res.data) ? res.data : [];
+      const nextSignature = JSON.stringify(nextData);
 
-      antreanList = Array.isArray(res.data) ? res.data : [];
-      if (!silent) apiError = '';
+      if (nextSignature !== lastPayloadSignature) {
+        lastPayloadSignature = nextSignature;
+        antreanList = nextData;
+      }
+
+      if (apiError) apiError = '';
 
       if (isManualRefresh) {
         justRefreshed = true;
@@ -207,30 +256,41 @@
         }, 1400);
       }
     } catch (err) {
-      if (seq !== loadSeq) return;
+      if (isDestroyed || isAbortError(err)) return;
       const msg = err.response?.data?.message || 'Gagal memuat daftar antrean loket.';
       if (!silent) {
         apiError = msg;
         toast.error(msg);
       }
     } finally {
-      if (activeLoadSeq === seq) {
-        activeLoadSeq = 0;
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
       }
-      if (seq === loadSeq) {
-        if (!silent) loading = false;
-        if (isManualRefresh) refreshing = false;
+      if (activeController === controller) {
+        activeController = null;
+        activeIsSilent = false;
+        if (!isDestroyed) {
+          if (!silent) loading = false;
+          if (isManualRefresh) refreshing = false;
+        }
       }
     }
   }
 
   $effect(() => {
+    isDestroyed = false;
     untrack(() => loadAntrean(false, false));
-    const stopPolling = mulaiPolling(() => loadAntrean(true, false));
+    const stopPolling = mulaiPolling(
+      (signal) => loadAntrean(true, false, signal),
+      POLL_INTERVAL_MS
+    );
     return () => {
+      isDestroyed = true;
       stopPolling();
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
       if (tablePulseTimer) clearTimeout(tablePulseTimer);
+      if (activeController) activeController.abort();
+      if (searchController) searchController.abort();
     };
   });
 
@@ -251,6 +311,10 @@
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
+    }
+    if (searchController) {
+      searchController.abort();
+      searchController = null;
     }
   }
 
@@ -320,17 +384,22 @@
     });
 
     const seq = ++searchReqSeq;
+    const controller = new AbortController();
+    searchController = controller;
     loadingPasien = true;
     try {
-      const res = await api.get('/antrean/cari-pasien?q=');
-      if (seq !== searchReqSeq) return;
+      const res = await api.get('/antrean/cari-pasien?q=', { signal: controller.signal });
+      if (seq !== searchReqSeq || controller.signal.aborted) return;
       const list = Array.isArray(res.data) ? res.data : [];
       initialPasienCache = list;
       pasienOptions = list;
     } catch (err) {
-      if (seq !== searchReqSeq) return;
+      if (seq !== searchReqSeq || isAbortError(err)) return;
       toast.error(err.response?.data?.message || 'Gagal memuat daftar pasien terdaftar.');
     } finally {
+      if (searchController === controller) {
+        searchController = null;
+      }
       if (seq === searchReqSeq) {
         loadingPasien = false;
       }
@@ -342,6 +411,10 @@
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
+    }
+    if (searchController) {
+      searchController.abort();
+      searchController = null;
     }
 
     const trimmed = q.trim();
@@ -357,14 +430,22 @@
 
     searchDebounceTimer = setTimeout(async () => {
       searchDebounceTimer = null;
+      const controller = new AbortController();
+      searchController = controller;
       try {
-        const res = await api.get(`/antrean/cari-pasien?q=${encodeURIComponent(q)}`);
-        if (seq !== searchReqSeq) return;
+        const res = await api.get(`/antrean/cari-pasien?q=${encodeURIComponent(q)}`, {
+          signal: controller.signal,
+        });
+        if (seq !== searchReqSeq || controller.signal.aborted) return;
         const list = Array.isArray(res.data) ? res.data : [];
         pasienOptions = list;
-      } catch {
+      } catch (err) {
+        if (isAbortError(err)) return;
         // Abaikan gangguan sementara saat mengetik pencarian
       } finally {
+        if (searchController === controller) {
+          searchController = null;
+        }
         if (seq === searchReqSeq) {
           loadingPasien = false;
         }
@@ -581,12 +662,23 @@
 </script>
 
 <div class="min-h-screen bg-clinical-grid flex flex-col">
-  <div class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-24 gap-6 lg:gap-8">
+  <div
+    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 gap-6 lg:gap-8"
+  >
     <main id="konten-utama" tabindex="-1" class="flex-1 min-w-0 space-y-5 sm:space-y-6">
-      <div class="page-head flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
-        <div>
+      <div class="page-head flex flex-col sm:flex-row sm:items-end justify-between gap-3.5">
+        <div class="space-y-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span class="text-[11px] font-bold uppercase tracking-[0.12em] text-[#0D4A8C]">
+              Kendali Antrean Loket
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+              <span class="live-dot shrink-0"></span>
+              <span>Tersinkron tiap 3 detik</span>
+            </span>
+          </div>
           <h1 class="font-heading text-xl sm:text-2xl font-bold text-ink">Manajemen Antrean Loket</h1>
-          <p class="text-xs sm:text-sm text-muted mt-0.5">
+          <p class="text-xs sm:text-sm text-muted">
             Panggil nomor antrean pasien, arahkan ke poliklinik, atau terbitkan antrean loket
           </p>
         </div>
@@ -607,7 +699,7 @@
             {:else}
               <RefreshCw
                 class="w-4 h-4 text-[#0D4A8C] shrink-0 transition-transform duration-300 {refreshing
-                  ? 'animate-spin'
+                  ? 'animate-spin motion-reduce:animate-none'
                   : ''}"
               />
               <span>{refreshing ? 'Menyegarkan...' : 'Segarkan'}</span>
@@ -708,7 +800,125 @@
             ? 'ring-2 ring-emerald-300/70'
             : 'opacity-100'}"
       >
-        <div class="overflow-x-auto">
+        <!-- TAMPILAN KARTU MOBILE (< md) -->
+        <div class="md:hidden divide-y divide-slate-200/80">
+          {#if loading && safeList.length === 0}
+            {#each [1, 2, 3] as n (n)}
+              <div class="p-4 space-y-3 animate-pulse motion-reduce:animate-none">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <div class="h-6 w-16 bg-slate-200 rounded-lg"></div>
+                    <div class="h-6 w-24 bg-slate-100 rounded-lg"></div>
+                  </div>
+                  <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+                </div>
+                <div class="h-16 bg-slate-100 rounded-xl"></div>
+                <div class="h-9 bg-slate-100 rounded-xl"></div>
+              </div>
+            {/each}
+          {:else if filteredList.length === 0}
+            <div class="p-5">
+              <EmptyState
+                title="Belum ada antrean"
+                desc="Antrean untuk kategori poliklinik ini belum ada. Pasien yang mendaftar atau antrean walk-in akan muncul di sini."
+              />
+            </div>
+          {:else}
+            {#each filteredList as row (row.id_pendaftaran)}
+              {@const poliTheme = getPoliTheme(row.poli_tujuan) || poliWalkInOptions[0]}
+              {@const PoliIcon = poliTheme.icon}
+              {@const isRowUpdating = updatingId === row.id_pendaftaran}
+              <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
+                <!-- Baris 1: Nomor Antrean, Poliklinik & Status -->
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span
+                      class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {poliTheme.ticketClass}"
+                    >
+                      {row.no_antrean}
+                    </span>
+                    <span
+                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliTheme.pillClass}"
+                    >
+                      <PoliIcon class="w-3.5 h-3.5 shrink-0" />
+                      <span>{row.poli_tujuan}</span>
+                    </span>
+                  </div>
+                  <div class="shrink-0">
+                    <StatusBadge status={row.status_antrean} />
+                  </div>
+                </div>
+
+                <!-- Baris 2: Identitas Pasien & Keluhan Awal -->
+                <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                  <div>
+                    <p class="font-semibold text-sm text-ink leading-snug break-words">
+                      {row.nama_lengkap || '—'}
+                    </p>
+                    <p class="text-[11px] text-muted font-mono mt-0.5">
+                      NIK: {row.nik || '—'}
+                    </p>
+                  </div>
+
+                  <div class="pt-2 border-t border-slate-200/70 text-xs">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-muted block">
+                      Keluhan Awal
+                    </span>
+                    <p class="text-slate-700 mt-0.5 break-words leading-relaxed">
+                      {row.keluhan_awal || '—'}
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Baris 3: Tindakan Loket -->
+                {#if ['Menunggu', 'Dipanggil'].includes(row.status_antrean)}
+                  <div class="grid grid-cols-[1fr_1fr_auto] gap-2">
+                    <button
+                      type="button"
+                      disabled={isRowUpdating}
+                      onclick={() => handleUbahStatus(row, 'Dipanggil')}
+                      class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 text-[#0D4A8C] border border-sky-200/90 hover:bg-[#0277BD] hover:text-white hover:border-[#0277BD] active:scale-[0.97] text-xs font-semibold transition-colors disabled:opacity-50"
+                    >
+                      <Volume2 class="w-3.5 h-3.5 shrink-0" />
+                      <span>{row.status_antrean === 'Dipanggil' ? 'Ulangi' : 'Panggil'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isRowUpdating}
+                      onclick={() => handleUbahStatus(row, 'Diperiksa')}
+                      class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-all disabled:opacity-50"
+                    >
+                      <LogIn class="w-3.5 h-3.5 shrink-0" />
+                      <span>Masuk Poli</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isRowUpdating}
+                      onclick={() => handleUbahStatus(row, 'Batal')}
+                      title="Batalkan antrean"
+                      aria-label="Batalkan antrean"
+                      class="w-9.5 min-h-[38px] rounded-xl border border-rose-200 bg-rose-50/80 text-rose-600 hover:bg-rose-600 hover:text-white hover:border-rose-600 active:scale-[0.97] inline-flex items-center justify-center transition-colors disabled:opacity-50"
+                    >
+                      <XCircle class="w-4 h-4" />
+                    </button>
+                  </div>
+                {:else if row.status_antrean === 'Selesai'}
+                  <div
+                    class="flex items-center justify-end gap-1 text-xs font-semibold text-emerald-600 pt-0.5"
+                  >
+                    <CheckCircle2 class="w-3.5 h-3.5" />
+                    <span>Tuntas</span>
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          {/if}
+        </div>
+
+        <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+        <div class="hidden md:block overflow-x-auto">
           <table use:stackTable class="w-full text-left text-sm">
             <thead
               class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-muted border-b border-slate-200"
@@ -808,13 +1018,15 @@
                           >
                             <XCircle class="w-4 h-4" />
                           </button>
-                        {/if}
-
-                        {#if row.status_antrean === 'Selesai'}
+                        {:else if row.status_antrean === 'Diperiksa'}
+                          <span class="text-xs font-medium text-indigo-600">Di Ruang Poli</span>
+                        {:else if row.status_antrean === 'Selesai'}
                           <span class="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
                             <CheckCircle2 class="w-3.5 h-3.5" />
                             <span>Tuntas</span>
                           </span>
+                        {:else}
+                          <span class="text-xs font-medium text-slate-400">Dibatalkan</span>
                         {/if}
                       </div>
                     </td>

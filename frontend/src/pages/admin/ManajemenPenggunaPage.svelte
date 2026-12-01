@@ -1,6 +1,8 @@
+<!-- frontend/src/pages/admin/ManajemenPenggunaPage.svelte -->
 <script>
   import { untrack } from 'svelte';
   import { kunciGulir } from '../../lib/modal.js';
+  import { mulaiPolling } from '../../lib/polling.js';
   import StatCard from '../../components/StatCard.svelte';
   import EmptyState from '../../components/EmptyState.svelte';
   import {
@@ -35,6 +37,8 @@
   import { stackTable } from '../../lib/stack-table.js';
   import { toast, confirm } from '../../lib/toast.svelte.js';
 
+  const POLL_INTERVAL_MS = 3000;
+
   function portal(node) {
     document.body.appendChild(node);
     return {
@@ -44,6 +48,14 @@
         }
       },
     };
+  }
+
+  function isAbortError(err) {
+    return (
+      err?.name === 'AbortError' ||
+      err?.name === 'CanceledError' ||
+      err?.code === 'ERR_CANCELED'
+    );
   }
 
   const initialsOf = (nama) => inisialDari(nama, 'U');
@@ -97,7 +109,10 @@
   let verifyingUserId = $state(null);
   let verifyLock = false;
 
-  let loadSeq = 0;
+  let activeController = null;
+  let activeIsSilent = false;
+  let lastPayloadSignature = '';
+  let isDestroyed = false;
   let addModalTimer = null;
   let roleModalTimer = null;
   let syncedBadgeTimer = null;
@@ -208,10 +223,30 @@
     };
   });
 
-  async function loadUsers(silent = false, isManualRefresh = false) {
+  async function loadUsers(silent = false, isManualRefresh = false, externalSignal = null) {
+    if (isDestroyed) return;
+
+    if (silent && (refreshing || (activeController && !activeIsSilent))) {
+      return;
+    }
     if (isManualRefresh && refreshing) return;
 
-    const seq = ++loadSeq;
+    if (activeController) {
+      activeController.abort();
+    }
+
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    activeController = controller;
+    activeIsSilent = silent;
     const startedAt = Date.now();
 
     if (isManualRefresh) {
@@ -229,20 +264,31 @@
     }
 
     try {
-      const usersRes = await api.get('/auth/users');
-      logRefreshKey += 1;
+      const usersRes = await api.get('/auth/users', { signal: controller.signal });
+      if (isDestroyed || controller.signal.aborted) return;
 
       if (isManualRefresh) {
         const elapsed = Date.now() - startedAt;
         if (elapsed < 380) {
           await new Promise((resolve) => setTimeout(resolve, 380 - elapsed));
         }
+        if (isDestroyed || controller.signal.aborted) return;
       }
 
-      if (seq !== loadSeq) return;
+      const nextData = Array.isArray(usersRes.data) ? usersRes.data : [];
+      const nextSignature = JSON.stringify(nextData);
+      const hasChanges = nextSignature !== lastPayloadSignature;
 
-      users = Array.isArray(usersRes.data) ? usersRes.data : [];
-      if (!silent) apiError = '';
+      if (hasChanges) {
+        lastPayloadSignature = nextSignature;
+        users = nextData;
+      }
+
+      if (hasChanges || isManualRefresh || !silent) {
+        logRefreshKey += 1;
+      }
+
+      if (apiError) apiError = '';
 
       if (isManualRefresh) {
         justRefreshed = true;
@@ -261,27 +307,44 @@
         }, 1400);
       }
     } catch (err) {
-      if (seq !== loadSeq) return;
+      if (isDestroyed || isAbortError(err)) return;
       const msg = err.response?.data?.message || 'Gagal memuat daftar pengguna sistem.';
       if (!silent) {
         apiError = msg;
         toast.error(msg);
       }
     } finally {
-      if (seq === loadSeq) {
-        if (!silent) loading = false;
-        if (isManualRefresh) refreshing = false;
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (activeController === controller) {
+        activeController = null;
+        activeIsSilent = false;
+        if (!isDestroyed) {
+          if (!silent) loading = false;
+          if (isManualRefresh) refreshing = false;
+        }
       }
     }
   }
 
   $effect(() => {
+    isDestroyed = false;
     untrack(() => loadUsers(false, false));
+
+    const stopPolling = mulaiPolling(async (signal) => {
+      if (showAddModal || roleModalUser || verifyingUserId !== null) return;
+      await loadUsers(true, false, signal);
+    }, POLL_INTERVAL_MS);
+
     return () => {
+      isDestroyed = true;
+      stopPolling();
       clearAddTimers();
       clearRoleTimers();
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
       if (tablePulseTimer) clearTimeout(tablePulseTimer);
+      if (activeController) activeController.abort();
     };
   });
 
@@ -556,8 +619,14 @@
       <!-- Header Halaman Manajemen Pengguna -->
       <div class="page-head flex flex-col lg:flex-row lg:items-end justify-between gap-3.5">
         <div class="space-y-1 min-w-0">
-          <div class="text-[11px] font-bold uppercase tracking-[0.12em] text-[#0D4A8C]">
-            Administrasi Akses • Puskesmas Jatirangga
+          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span class="text-[11px] font-bold uppercase tracking-[0.12em] text-[#0D4A8C]">
+              Administrasi Akses • Puskesmas Jatirangga
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+              <span class="live-dot shrink-0"></span>
+              <span>Tersinkron tiap 3 detik</span>
+            </span>
           </div>
           <h1 class="font-heading text-xl sm:text-2xl font-bold text-[#072448]">
             Manajemen Role & Verifikasi Akun
@@ -583,7 +652,7 @@
             {:else}
               <RefreshCw
                 class="w-4 h-4 text-[#0D4A8C] shrink-0 transition-transform duration-300 {refreshing
-                  ? 'animate-spin'
+                  ? 'animate-spin motion-reduce:animate-none'
                   : ''}"
               />
               <span>{refreshing ? 'Menyegarkan...' : 'Segarkan'}</span>
