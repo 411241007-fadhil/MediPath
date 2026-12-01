@@ -1,3 +1,4 @@
+<!-- frontend/src/pages/profil/DetailAkunPage.svelte -->
 <script>
   import { untrack } from 'svelte';
   import {
@@ -176,6 +177,31 @@
     };
   }
 
+  function isSnapshotEqual(a, b) {
+    return (
+      a.nama_lengkap === b.nama_lengkap &&
+      a.username === b.username &&
+      a.email === b.email &&
+      a.no_hp === b.no_hp &&
+      a.alamat === b.alamat &&
+      a.nik === b.nik &&
+      a.tanggal_lahir === b.tanggal_lahir &&
+      a.jenis_kelamin === b.jenis_kelamin &&
+      a.nip === b.nip &&
+      a.nomor_str === b.nomor_str &&
+      a.poli === b.poli &&
+      a.nomor_sika === b.nomor_sika
+    );
+  }
+
+  function isAbortError(err) {
+    return (
+      err?.name === 'AbortError' ||
+      err?.name === 'CanceledError' ||
+      err?.code === 'ERR_CANCELED'
+    );
+  }
+
   const user = $derived(auth.user || {});
   const currentRole = $derived(String(user.role || '').trim().toLowerCase());
   const meta = $derived(
@@ -191,7 +217,7 @@
     }
   );
 
-  const initialUser = auth.user || {};
+  const initialUser = untrack(() => auth.user || {});
   let form = $state({
     nama_lengkap: initialUser.nama_lengkap || '',
     username: initialUser.username || '',
@@ -210,7 +236,6 @@
   });
 
   let savedSnapshot = $state(buildSnapshot(initialUser));
-  let loadingProfile = $state(true);
   let saving = $state(false);
   let successMessage = $state('');
   let errorMessage = $state('');
@@ -232,13 +257,14 @@
   }
 
   $effect(() => {
+    const controller = new AbortController();
     let active = true;
+
     untrack(async () => {
-      loadingProfile = true;
       try {
-        const res = await api.get('/auth/profile');
+        const res = await api.get('/auth/profile', { signal: controller.signal });
         const profile = res.data?.user || res.data || {};
-        if (!active) return;
+        if (!active || controller.signal.aborted) return;
 
         const nextForm = {
           ...form,
@@ -256,16 +282,22 @@
           nomor_sika: profile.nomor_sika ?? form.nomor_sika,
         };
 
-        form = nextForm;
-        savedSnapshot = buildSnapshot(nextForm);
+        const nextSnap = buildSnapshot(nextForm);
+        if (!isSnapshotEqual(nextSnap, savedSnapshot)) {
+          form = nextForm;
+          savedSnapshot = nextSnap;
+          syncLocalUserSession(nextSnap);
+        }
       } catch (err) {
-        console.error('Gagal memuat profil:', err);
-      } finally {
-        if (active) loadingProfile = false;
+        if (!isAbortError(err)) {
+          console.error('Gagal memuat profil:', err);
+        }
       }
     });
+
     return () => {
       active = false;
+      controller.abort();
       clearWarningToast();
     };
   });
@@ -544,7 +576,7 @@
       >
         <span class="relative flex h-2 w-2">
           <span
-            class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"
+            class="animate-ping [animation-delay:1.8s] absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"
           ></span>
           <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
         </span>
@@ -598,15 +630,11 @@
     <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
       <!-- Hero Banner dengan Efek Denyut Jantung (ECG) -->
       <div
-        class="relative overflow-hidden bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white p-6 sm:p-8"
+        class="akun-hero relative overflow-hidden bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white p-6 sm:p-8"
       >
         <div
           aria-hidden="true"
-          class="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-sky-400/15 blur-3xl"
-        ></div>
-        <div
-          aria-hidden="true"
-          class="pointer-events-none absolute -bottom-24 left-12 w-56 h-56 rounded-full bg-cyan-300/10 blur-2xl"
+          class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.16),transparent_55%),radial-gradient(circle_at_bottom_left,rgba(103,232,249,0.12),transparent_50%)]"
         ></div>
 
         <svg
@@ -656,19 +684,15 @@
             >
               <span class="relative flex h-2 w-2">
                 <span
-                  class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-80"
+                  class="animate-ping [animation-delay:1.8s] absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-80"
                 ></span>
                 <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
               </span>
-              {#if loadingProfile}
-                <span>Menyinkronkan profil...</span>
-              {:else}
-                <span>Status Akun Aktif</span>
-              {/if}
+              <span>Status Akun Aktif</span>
             </div>
           </div>
 
-       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div class="flex items-start sm:items-center gap-4">
               <div class="relative shrink-0">
                 <div
@@ -878,7 +902,7 @@
 
         <!-- Bagian 2A: Data Kependudukan & Kontak (Khusus Pasien) -->
         {#if currentRole === 'pasien'}
-          <section class="space-y-4 pt-6 border-t border-slate-200/80">
+          <section class="akun-deferred-section space-y-4 pt-6 border-t border-slate-200/80">
             <div class="flex items-center gap-2.5">
               <span
                 class="w-8 h-8 rounded-xl bg-sky-50 text-[#0D4A8C] border border-sky-200/80 flex items-center justify-center"
@@ -1027,7 +1051,7 @@
 
         <!-- Bagian 2B: Informasi Kepegawaian & Unit Tugas (Admin Loket, Dokter, Apoteker) -->
         {#if currentRole !== 'pasien'}
-          <section class="space-y-4 pt-6 border-t border-slate-200/80">
+          <section class="akun-deferred-section space-y-4 pt-6 border-t border-slate-200/80">
             <div class="flex items-center gap-2.5">
               <span
                 class="w-8 h-8 rounded-xl border flex items-center justify-center {meta.accentSoft}"
@@ -1173,7 +1197,7 @@
         {/if}
 
         <!-- Bagian 3: Keamanan & Ubah Kata Sandi -->
-        <section class="space-y-4 pt-6 border-t border-slate-200/80">
+        <section class="akun-deferred-section space-y-4 pt-6 border-t border-slate-200/80">
           <div class="flex items-center gap-2.5">
             <span
               class="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 border border-amber-200/80 flex items-center justify-center"
@@ -1292,8 +1316,17 @@
 </div>
 
 <style>
+  :global(.akun-hero .ecg-trace-line) {
+    animation-delay: 1.8s;
+  }
+
   .heartbeat-icon {
-    animation: heartbeatPulse 1.8s ease-in-out infinite;
+    animation: heartbeatPulse 1.8s ease-in-out 1.8s infinite;
+  }
+
+  .akun-deferred-section {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 260px;
   }
 
   @keyframes heartbeatPulse {
@@ -1316,7 +1349,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .ecg-trace-line,
+    :global(.akun-hero .ecg-trace-line),
     .heartbeat-icon {
       animation: none;
     }

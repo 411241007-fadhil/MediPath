@@ -34,6 +34,7 @@
   const POLL_INTERVAL_MS = 3000;
   const POLL_INITIAL_DELAY_MS = 5000;
   const RIWAYAT_STEP = 10;
+  const INFO_PELAYANAN_CACHE_KEY = 'medipath_info_pelayanan_cache';
 
   const tahapanAlur = [
     { key: 'loket', label: '1. Antrean Loket', desc: 'Menunggu panggilan poliklinik' },
@@ -77,6 +78,25 @@
       err?.name === 'CanceledError' ||
       err?.code === 'ERR_CANCELED'
     );
+  }
+
+  function readCachedInfoPelayanan() {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.sessionStorage.getItem(INFO_PELAYANAN_CACHE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCachedInfoPelayanan(data) {
+    if (!data || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(INFO_PELAYANAN_CACHE_KEY, JSON.stringify(data));
+    } catch {
+      // Abaikan jika storage dibatasi browser
+    }
   }
 
   function buildAntreanSignature(a) {
@@ -224,10 +244,11 @@
   const initialVerified = untrack(() =>
     auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1
   );
+  const initialInfoPelayanan = readCachedInfoPelayanan();
 
   let antreanAktif = $state(null);
   let riwayatList = $state([]);
-  let infoPelayanan = $state(null);
+  let infoPelayanan = $state(initialInfoPelayanan);
   let loading = $state(true);
   let visibleRiwayatLimit = $state(RIWAYAT_STEP);
 
@@ -245,9 +266,8 @@
   let isDestroyed = false;
   let lastAntreanSig = '';
   let lastRiwayatSig = '';
-  let lastInfoSig = '';
+  let lastInfoSig = buildInfoSignature(initialInfoPelayanan);
 
-  // Elemen untuk Smooth Scroll antarbagian
   let statusSectionEl = $state(null);
   let jadwalSectionEl = $state(null);
   let riwayatSectionEl = $state(null);
@@ -273,7 +293,6 @@
     scrollToEl(el, { offset: -132 });
   }
 
-  // Penanda bagian aktif saat halaman digulir (responsif di mobile & desktop)
   $effect(() => {
     const targets = [
       ['status', statusSectionEl],
@@ -591,6 +610,7 @@
         if (nextInfoSig !== lastInfoSig) {
           lastInfoSig = nextInfoSig;
           infoPelayanan = nextInfo;
+          writeCachedInfoPelayanan(nextInfo);
         }
       }
 
@@ -801,7 +821,7 @@
           </span>
           <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
             <span class="live-dot shrink-0"></span>
-            <span>Real Time</span>
+            <span>Tersinkron real-time</span>
           </span>
         </div>
         <h1 class="font-heading text-[1.55rem] sm:text-3xl font-extrabold text-ink mt-1.5 leading-tight break-words">
@@ -965,7 +985,7 @@
             <span
               class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/12 ring-1 ring-white/15 text-white text-[11px] font-bold uppercase tracking-wider"
             >
-              <Activity class="w-3.5 h-3.5 shrink-0" />
+              <Activity class="w-3.5 h-3.5 text-emerald-300 shrink-0 heartbeat-icon" />
               <span>Memuat Status Kunjungan</span>
             </span>
             <p class="font-heading text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-3 leading-snug">
@@ -992,11 +1012,16 @@
                 ? 'bg-rose-800'
                 : 'bg-ink'}"
           >
+            <div
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(56,189,248,0.16),transparent_55%),radial-gradient(circle_at_bottom_left,rgba(103,232,249,0.12),transparent_50%)]"
+            ></div>
+
             <svg
               aria-hidden="true"
               viewBox="0 0 900 120"
               preserveAspectRatio="none"
-              class="pointer-events-none absolute inset-x-0 bottom-0 z-0 w-full h-16 sm:h-24 opacity-90"
+              class="pointer-events-none absolute inset-x-0 bottom-1 z-0 w-full h-20 sm:h-24 opacity-90"
             >
               <defs>
                 <linearGradient id="pasien-ecg-pulse-grad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -1033,9 +1058,9 @@
                   class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/12 ring-1 ring-white/15 text-white text-[11px] font-bold uppercase tracking-wider"
                 >
                   {#if isVisitSelesai}
-                    <CheckCircle2 class="w-3.5 h-3.5 shrink-0" />
+                    <CheckCircle2 class="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                   {:else}
-                    <Activity class="w-3.5 h-3.5 shrink-0" />
+                    <Activity class="w-3.5 h-3.5 text-emerald-300 shrink-0 heartbeat-icon" />
                   {/if}
                   <span>
                     {isVisitSelesai
@@ -1475,5 +1500,16 @@
   :global(.board.pasien-board)::before {
     content: none !important;
     display: none !important;
+  }
+
+  :global(.board.pasien-board .ecg-trace-line),
+  :global(.board.pasien-board .heartbeat-icon) {
+    animation-delay: 1.8s !important;
+  }
+
+  section[aria-label="Informasi Jadwal Pelayanan Poliklinik"],
+  section[aria-label="Riwayat Kunjungan Poliklinik"] {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 280px;
   }
 </style>

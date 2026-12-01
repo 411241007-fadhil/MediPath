@@ -3,7 +3,6 @@
   import { route, navigate } from './lib/router.svelte.js';
   import { onMount, tick, untrack } from 'svelte';
   import { toast } from './lib/toast.svelte.js';
-  import ToastHost from './components/ToastHost.svelte';
   import Logo from './components/Logo.svelte';
   import Navbar from './components/Navbar.svelte';
   import {
@@ -14,11 +13,8 @@
     refreshReveals,
   } from './lib/scroll.js';
 
-
   const ALL_ROLES = ['pasien', 'admin_loket', 'dokter', 'apoteker'];
 
-  // Halaman dimuat saat dibutuhkan (code splitting): pengguna hanya mengunduh halaman perannya,
-  // sehingga muat awal lebih cepat dan hemat memori di perangkat mobile.
   const routes = {
     '/login': { load: () => import('./pages/auth/LoginPage.svelte'), roles: null },
     '/register': { load: () => import('./pages/auth/RegisterPasienPage.svelte'), roles: null },
@@ -35,6 +31,30 @@
 
   function normalize(path) {
     return path.length > 1 ? path.replace(/\/+$/, '') : path;
+  }
+
+  const pageCache = new Map();
+
+  function loadRouteComponent(path, loader) {
+    if (pageCache.has(path)) {
+      return Promise.resolve(pageCache.get(path));
+    }
+    return loader().then((m) => {
+      pageCache.set(path, m.default);
+      return m.default;
+    });
+  }
+
+  // Mulai unduh chunk rute aktif lebih awal sebelum siklus mount selesai
+  const initialPath =
+    typeof window !== 'undefined' ? normalize(window.location.pathname) : '/login';
+  const initialEntry = routes[initialPath];
+  const initialCanLoad =
+    initialEntry &&
+    (!initialEntry.roles || (auth.user && initialEntry.roles.includes(auth.user.role)));
+
+  if (initialCanLoad) {
+    loadRouteComponent(initialPath, initialEntry.load).catch(() => {});
   }
 
   const normalizedPath = $derived(normalize(route.pathname));
@@ -74,8 +94,22 @@
     }
   });
 
+  let ToastHostComp = $state.raw(null);
+
   onMount(() => {
-    initSmoothScroll();
+    const scheduleIdle =
+      typeof window.requestIdleCallback === 'function'
+        ? (cb) => window.requestIdleCallback(cb, { timeout: 1200 })
+        : (cb) => setTimeout(cb, 300);
+
+    const idleId = scheduleIdle(() => {
+      initSmoothScroll();
+      import('./components/ToastHost.svelte')
+        .then((m) => {
+          ToastHostComp = m.default;
+        })
+        .catch(() => {});
+    });
 
     const onError = (e) => {
       if (e?.error) pageError = e.error;
@@ -83,6 +117,11 @@
     window.addEventListener('error', onError);
 
     return () => {
+      if (typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+      } else {
+        clearTimeout(idleId);
+      }
       window.removeEventListener('error', onError);
       destroySmoothScroll();
     };
@@ -104,8 +143,7 @@
     const currentPage = Page;
     const hash = route.hash;
 
-    const t1 = setTimeout(refreshReveals, 140);
-    const t2 = setTimeout(refreshReveals, 750);
+    const t1 = setTimeout(refreshReveals, 350);
 
     if (hash && currentPage) {
       tick().then(() => {
@@ -117,18 +155,28 @@
 
     return () => {
       clearTimeout(t1);
-      clearTimeout(t2);
     };
   });
 
   $effect(() => {
     const load = resolved.load;
+    const path = normalizedPath;
     const seq = ++loadSeq;
+
+    if (!load) {
+      Page = null;
+      return;
+    }
+
+    if (pageCache.has(path)) {
+      Page = pageCache.get(path);
+      return;
+    }
+
     Page = null;
-    if (!load) return;
-    load()
-      .then((m) => {
-        if (seq === loadSeq) Page = m.default;
+    loadRouteComponent(path, load)
+      .then((comp) => {
+        if (seq === loadSeq) Page = comp;
       })
       .catch((err) => {
         if (seq === loadSeq) pageError = err;
@@ -147,41 +195,39 @@
 {/if}
 
 <div class="app-body" data-chrome={showChrome ? 'true' : 'false'}>
-  {#key normalizedPath}
-    <div class="animate-page-enter">
-      {#if pageError}
-        <div class="min-h-screen bg-clinical-grid flex items-center justify-center p-4">
-          <div class="bg-white border border-line rounded-2xl p-7 sm:p-9 max-w-md w-full space-y-5">
-            <Logo size={36} />
-            <div class="space-y-2">
-              <h2 class="font-heading text-xl font-bold text-ink">Halaman gagal dimuat</h2>
-              <p class="text-sm text-muted leading-relaxed">
-                {pageError?.message || 'Halaman mengalami kendala saat dimuat.'}
-              </p>
-            </div>
-            <div class="flex flex-col sm:flex-row gap-2.5">
-              <button
-                type="button"
-                onclick={() => window.location.reload()}
-                class="min-h-[46px] px-5 rounded-lg bg-tealMed hover:bg-tealMed-hover text-white text-sm font-semibold"
-              >
-                Muat ulang halaman
-              </button>
-              <button
-                type="button"
-                onclick={() => (window.location.href = '/')}
-                class="min-h-[46px] px-5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold"
-              >
-                Kembali ke beranda
-              </button>
-            </div>
-          </div>
+  {#if pageError}
+    <div class="min-h-screen bg-clinical-grid flex items-center justify-center p-4">
+      <div class="bg-white border border-line rounded-2xl p-7 sm:p-9 max-w-md w-full space-y-5">
+        <Logo size={36} />
+        <div class="space-y-2">
+          <h2 class="font-heading text-xl font-bold text-ink">Halaman gagal dimuat</h2>
+          <p class="text-sm text-muted leading-relaxed">
+            {pageError?.message || 'Halaman mengalami kendala saat dimuat.'}
+          </p>
         </div>
-      {:else if Page}
-        <Page />
-      {/if}
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <button
+            type="button"
+            onclick={() => window.location.reload()}
+            class="min-h-[46px] px-5 rounded-lg bg-tealMed hover:bg-tealMed-hover text-white text-sm font-semibold"
+          >
+            Muat ulang halaman
+          </button>
+          <button
+            type="button"
+            onclick={() => (window.location.href = '/')}
+            class="min-h-[46px] px-5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold"
+          >
+            Kembali ke beranda
+          </button>
+        </div>
+      </div>
     </div>
-  {/key}
+  {:else if Page}
+    <Page />
+  {/if}
 </div>
 
-<ToastHost />
+{#if ToastHostComp}
+  <ToastHostComp />
+{/if}

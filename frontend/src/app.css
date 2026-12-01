@@ -1,3 +1,4 @@
+/* frontend/src/app.css */
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -62,7 +63,6 @@
     background-repeat: no-repeat;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
   }
 
   h1,
@@ -195,69 +195,44 @@
 
 /* ---- Perpindahan halaman ------------------------------------------------ */
 
-@keyframes fadeIn {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 @keyframes rise {
   from {
-    opacity: 1;
-    transform: translate3d(0, 8px, 0);
+    transform: translate3d(0, 6px, 0);
   }
   to {
-    opacity: 1;
     transform: translate3d(0, 0, 0);
   }
 }
 
 .animate-page-enter {
-  animation: fadeIn 0.2s var(--ease-soft) backwards;
+  contain: layout style;
 }
 
-main > *,
 [data-stagger] > * {
-  animation: rise 0.45s var(--ease-out) backwards;
+  animation: rise 0.3s var(--ease-out) backwards;
 }
-main > *:nth-child(1),
 [data-stagger] > *:nth-child(1) {
   animation-delay: 0ms;
 }
-main > *:nth-child(2),
 [data-stagger] > *:nth-child(2) {
-  animation-delay: 45ms;
+  animation-delay: 35ms;
 }
-main > *:nth-child(3),
 [data-stagger] > *:nth-child(3) {
-  animation-delay: 90ms;
+  animation-delay: 70ms;
 }
-main > *:nth-child(4),
 [data-stagger] > *:nth-child(4) {
-  animation-delay: 135ms;
+  animation-delay: 105ms;
 }
-main > *:nth-child(5),
-[data-stagger] > *:nth-child(5) {
-  animation-delay: 180ms;
-}
-main > *:nth-child(n + 6),
-[data-stagger] > *:nth-child(n + 6) {
-  animation-delay: 220ms;
-}
-main > .sticky,
-main > [class*='sticky'] {
-  animation: fadeIn 0.25s var(--ease-soft) backwards;
+[data-stagger] > *:nth-child(n + 5) {
+  animation-delay: 140ms;
 }
 
 .reveal-pending {
   opacity: 0;
-  transform: translate3d(0, 18px, 0);
+  transform: translate3d(0, 14px, 0);
 }
 .reveal-in {
-  transition: opacity 0.55s var(--ease-out), transform 0.65s var(--ease-out);
+  transition: opacity 0.4s var(--ease-out), transform 0.45s var(--ease-out);
   transition-delay: var(--reveal-delay, 0ms);
 }
 
@@ -273,7 +248,7 @@ button:disabled {
   cursor: not-allowed;
 }
 
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky) {
+:is(button, a):is(.bg-tealMed, .bg-ink, .bg-slate-800, .bg-rose-600, .bg-sky-600, .bg-emerald-600, .bg-amber-600):not(.absolute):not(.fixed):not(.sticky) {
   position: relative;
   font-weight: 650;
   letter-spacing: 0;
@@ -281,55 +256,54 @@ button:disabled {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 1px 2px rgb(11 27 51 / 0.24),
     0 6px 14px -8px var(--_s, rgb(21 88 201 / 0.65));
 }
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky)[class~='bg-ink'],
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky)[class~='bg-slate-800'] {
+:is(button, a):is(.bg-ink, .bg-slate-800):not(.absolute):not(.fixed):not(.sticky) {
   --_a: #1c2f52;
   --_b: #0b1b33;
   --_s: rgb(11 27 51 / 0.55);
 }
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky)[class~='bg-rose-600'] {
+:is(button, a).bg-rose-600:not(.absolute):not(.fixed):not(.sticky) {
   --_a: #ee3b6b;
   --_b: #c9124a;
   --_s: rgb(201 18 74 / 0.5);
 }
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky)[class~='bg-sky-600'] {
+:is(button, a).bg-sky-600:not(.absolute):not(.fixed):not(.sticky) {
   --_a: #0fa9c4;
   --_b: #0a829a;
   --_s: rgb(10 130 154 / 0.5);
 }
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky)[class~='bg-emerald-600'] {
+:is(button, a).bg-emerald-600:not(.absolute):not(.fixed):not(.sticky) {
   --_a: #0fa763;
   --_b: #067647;
   --_s: rgb(6 118 71 / 0.5);
 }
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky)[class~='bg-amber-600'] {
+:is(button, a).bg-amber-600:not(.absolute):not(.fixed):not(.sticky) {
   --_a: #f08410;
   --_b: #c25a02;
   --_s: rgb(194 90 2 / 0.45);
 }
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky):hover:not(:disabled) {
+:is(button, a):is(.bg-tealMed, .bg-ink, .bg-slate-800, .bg-rose-600, .bg-sky-600, .bg-emerald-600, .bg-amber-600):not(.absolute):not(.fixed):not(.sticky):hover:not(:disabled) {
   transform: translateY(-1px);
   opacity: 0.94;
 }
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky):active:not(:disabled) {
+:is(button, a):is(.bg-tealMed, .bg-ink, .bg-slate-800, .bg-rose-600, .bg-sky-600, .bg-emerald-600, .bg-amber-600):not(.absolute):not(.fixed):not(.sticky):active:not(:disabled) {
   transform: translateY(0) scale(0.985);
 }
-:is(button, a):is([class~='bg-tealMed'], [class~='bg-ink'], [class~='bg-slate-800'], [class~='bg-rose-600'], [class~='bg-sky-600'], [class~='bg-emerald-600'], [class~='bg-amber-600']):not(.absolute):not(.fixed):not(.sticky):disabled {
+:is(button, a):is(.bg-tealMed, .bg-ink, .bg-slate-800, .bg-rose-600, .bg-sky-600, .bg-emerald-600, .bg-amber-600):not(.absolute):not(.fixed):not(.sticky):disabled {
   box-shadow: none;
   opacity: 0.55;
 }
 
-:is(button, a)[class~='bg-white'][class~='border']:not(.absolute):not(.fixed) {
+:is(button, a).bg-white.border:not(.absolute):not(.fixed) {
   border-color: rgb(11 27 51 / 0.14);
   box-shadow: 0 1px 2px rgb(11 27 51 / 0.05);
 }
-:is(button, a)[class~='bg-white'][class~='border']:not(.absolute):not(.fixed):hover:not(:disabled) {
+:is(button, a).bg-white.border:not(.absolute):not(.fixed):hover:not(:disabled) {
   border-color: rgb(21 88 201 / 0.5);
   background-color: var(--brand-soft);
   color: var(--brand-deep);
   transform: translateY(-1px);
 }
-:is(button, a)[class~='bg-white'][class~='border']:not(.absolute):not(.fixed):active:not(:disabled) {
+:is(button, a).bg-white.border:not(.absolute):not(.fixed):active:not(:disabled) {
   transform: translateY(0) scale(0.985);
 }
 
@@ -425,7 +399,7 @@ textarea::placeholder {
     pointer-events: none;
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='120' viewBox='0 0 520 120' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 84H150l12-6 10 6h38l10 0 8-52 12 92 10-40h50l10-8 12 8H520'/%3E%3C/svg%3E")
       repeat-x left bottom / 520px 100%;
-    animation: ecg 9s linear infinite;
+    animation: ecg 9s linear 1.8s infinite;
   }
   .login-board::before,
   .register-board::before {
@@ -590,7 +564,7 @@ textarea::placeholder {
 .ecg-trace-line {
   stroke-dasharray: 260 720;
   stroke-dashoffset: 980;
-  animation: ecgSweep 3.8s linear infinite;
+  animation: ecgSweep 3.8s linear 1.8s infinite;
 }
 @keyframes ecgSweep {
   to {
@@ -623,7 +597,7 @@ textarea::placeholder {
   inset: 0;
   border-radius: 9999px;
   background: inherit;
-  animation: beacon-scale 2.4s var(--ease-soft) infinite;
+  animation: beacon-scale 2.4s var(--ease-soft) 1.5s infinite;
 }
 .on-dark .live-dot {
   background: var(--signal);

@@ -1,14 +1,3 @@
-// Gulir halus lintas browser + penanda gulir + bagian yang muncul saat tergulir masuk.
-//
-// Prinsip:
-// - Roda mouse/touchpad/sentuhan TIDAK dibajak. Browser memakai gulir bawaan (compositor/GPU)
-//   sehingga tetap 60fps di Chrome, Edge, Firefox, Safari, dan perangkat sentuh.
-// - Gulir terprogram (lompat ke bagian halaman, anchor #) memakai `behavior: 'smooth'` bawaan
-//   bila browser mendukung. Browser lama (mis. Safari < 15.4) memakai animasi
-//   requestAnimationFrame sebagai cadangan.
-// - Dihentikan seketika bila pengguna menggulir sendiri, dan dimatikan bila pengguna
-//   memilih "kurangi gerakan" di sistemnya.
-
 let stateBound = false;
 let unbindListeners = null;
 let revealObserver = null;
@@ -21,7 +10,8 @@ const reduced = () =>
 
 function fokusTargetAnchor(el) {
   if (!el || typeof el.focus !== 'function') return;
-  const sudahFocusable = el.hasAttribute('tabindex') || /^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
+  const sudahFocusable =
+    el.hasAttribute('tabindex') || /^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
   if (!sudahFocusable) {
     el.setAttribute('tabindex', '-1');
     el.addEventListener(
@@ -52,7 +42,6 @@ function bindScrollState() {
   const update = () => {
     ticking = false;
     const y = window.scrollY;
-    const maxScroll = Math.max(0, root.scrollHeight - window.innerHeight);
     const nextScrolled = y > 8 ? 'true' : 'false';
 
     if (lastScrolled !== nextScrolled) {
@@ -61,13 +50,22 @@ function bindScrollState() {
     }
 
     if (bar) {
-      const active = y > 24 && maxScroll > 160 ? 'true' : 'false';
+      if (y <= 24) {
+        if (lastBarActive !== 'false') {
+          lastBarActive = 'false';
+          bar.dataset.active = 'false';
+        }
+        return;
+      }
+
+      const maxScroll = Math.max(0, root.scrollHeight - window.innerHeight);
+      const active = maxScroll > 160 ? 'true' : 'false';
       if (lastBarActive !== active) {
         lastBarActive = active;
         bar.dataset.active = active;
       }
       if (active === 'true') {
-        const p = maxScroll > 0 ? Math.min(1, y / maxScroll) : 0;
+        const p = Math.min(1, y / maxScroll);
         bar.style.setProperty('--scroll', p.toFixed(4));
       }
     }
@@ -103,7 +101,7 @@ function bindScrollState() {
   window.addEventListener('resize', requestUpdate, { passive: true });
   document.addEventListener('click', onAnchorClick);
   window.addEventListener('hashchange', onHashChange);
-  update();
+  requestUpdate();
 
   unbindListeners = () => {
     window.removeEventListener('scroll', requestUpdate);
@@ -130,8 +128,11 @@ export function destroySmoothScroll() {
 export function refreshReveals() {
   if (typeof IntersectionObserver === 'undefined' || typeof document === 'undefined') return;
 
+  const targets = document.querySelectorAll('[data-reveal]');
+  if (!targets.length) return;
+
   if (reduced()) {
-    document.querySelectorAll('.reveal-pending').forEach((el) => el.classList.remove('reveal-pending'));
+    targets.forEach((el) => el.classList.remove('reveal-pending'));
     return;
   }
 
@@ -158,10 +159,6 @@ export function refreshReveals() {
   }
 
   const fold = window.innerHeight * 0.98;
-  const targets = document.querySelectorAll(
-    'main > *:not(.sticky):not([class*="sticky"]), [data-reveal]'
-  );
-
   for (let i = 0; i < targets.length; i++) {
     const el = targets[i];
     if (processedReveals.has(el)) continue;
@@ -173,13 +170,8 @@ export function refreshReveals() {
   }
 }
 
-// ---- Gulir terprogram -------------------------------------------------------
-
 const rootEl = () => document.documentElement;
 
-// Dukungan gulir halus bawaan (Chrome 61+, Edge 79+, Firefox 36+, Safari 15.4+).
-// Diuji lewat properti CSS `scroll-behavior`, cara baku untuk mendeteksi fitur ini. Safari lama
-// membaca opsi `behavior` pada scrollTo() tetapi mengabaikannya, jadi uji lewat opsi tidak andal.
 export const deteksiSmoothBawaan = (gayaRoot) => Boolean(gayaRoot) && 'scrollBehavior' in gayaRoot;
 const bisaSmoothBawaan = () =>
   typeof document !== 'undefined' && deteksiSmoothBawaan(document.documentElement?.style);
@@ -187,7 +179,6 @@ const bisaSmoothBawaan = () =>
 export const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 export const lamaGulir = (jarak) => Math.min(700, Math.max(260, Math.abs(jarak) * 0.45));
 
-// Animasi cadangan untuk browser tanpa smooth-scroll bawaan. Satu animasi per elemen.
 const animasiAktif = new WeakMap();
 
 function batalkanAnimasi(el) {
@@ -208,7 +199,6 @@ export function animasiRaf(el, tujuan, { jendela }) {
   const mulai = performance.now();
   const set = jendela ? (y) => window.scrollTo(0, y) : (y) => (el.scrollTop = y);
 
-  // Pengguna menggulir sendiri: hentikan animasi agar tidak "melawan" jarinya.
   const target = jendela ? window : el;
   const hentikan = () => batalkanAnimasi(el);
   const peristiwa = ['wheel', 'touchstart', 'mousedown', 'keydown'];
@@ -228,16 +218,22 @@ export function animasiRaf(el, tujuan, { jendela }) {
   animasiAktif.set(el, { raf: requestAnimationFrame(langkah), lepas });
 }
 
-// Lompat langsung (tanpa animasi) walau CSS html { scroll-behavior: smooth } aktif.
 export function scrollInstant(x, y) {
-  const root = rootEl();
-  const sebelumnya = root.style.scrollBehavior;
-  root.style.scrollBehavior = 'auto';
-  window.scrollTo(x, y);
-  root.style.scrollBehavior = sebelumnya;
+  if (typeof window === 'undefined') return;
+  if (window.scrollX === x && window.scrollY === y) return;
+  try {
+    window.scrollTo({ top: y, left: x, behavior: 'instant' });
+  } catch {
+    const root = rootEl();
+    const sebelumnya = root.style.scrollBehavior;
+    root.style.scrollBehavior = 'auto';
+    window.scrollTo(x, y);
+    root.style.scrollBehavior = sebelumnya;
+  }
 }
 
 const batasY = (y) => {
+  if (y <= 0) return 0;
   const maxY = Math.max(0, rootEl().scrollHeight - window.innerHeight);
   return Math.max(0, Math.min(y, maxY));
 };
@@ -254,9 +250,6 @@ function gulirWindow(y, immediate) {
   }
 }
 
-// Gulir ke sebuah elemen. `offset` (px) = posisi elemen dari tepi atas layar setelah tergulir
-// (negatif berarti elemen berhenti sedikit di bawah tepi atas, mis. -88 menyisakan ruang bilah atas).
-// Tanpa `offset`, dipakai nilai terbesar antara scroll-padding-top halaman dan scroll-margin-top elemen.
 export function scrollToEl(el, { immediate = false, offset } = {}) {
   if (!el) return;
   let jarakAtas;
@@ -271,7 +264,6 @@ export function scrollToEl(el, { immediate = false, offset } = {}) {
   gulirWindow(y, immediate);
 }
 
-// Gulir ke target anchor `#id` dengan memperhitungkan offset dan fokus aksesibel.
 export function scrollToHash(
   hash,
   { immediate = false, offset, updateHistory = false, focus = true } = {}
@@ -305,7 +297,6 @@ export function scrollToTop({ immediate = false } = {}) {
   gulirWindow(0, immediate);
 }
 
-// Gulir isi kotak yang bisa digulir (panel kanan dokter, badan modal, dll.).
 export function scrollBoxTo(box, top, { immediate = false } = {}) {
   if (!box) return;
   const tujuan = Math.max(0, Math.min(top, box.scrollHeight - box.clientHeight));

@@ -1,3 +1,4 @@
+<!-- frontend/src/pages/pasien/FormDaftarBerobat.svelte -->
 <script>
   import { untrack } from 'svelte';
   import { mulaiPolling } from '../../lib/polling.js';
@@ -21,6 +22,8 @@
   import { toast } from '../../lib/toast.svelte.js';
   import { navigate, link } from '../../lib/router.svelte.js';
   import { scrollToEl } from '../../lib/scroll.js';
+
+  const INFO_PELAYANAN_CACHE_KEY = 'medipath_info_pelayanan_cache';
 
   const daftarPoli = [
     {
@@ -75,13 +78,52 @@
     return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
   }
 
+  function isAbortError(err) {
+    return (
+      err?.name === 'AbortError' ||
+      err?.name === 'CanceledError' ||
+      err?.code === 'ERR_CANCELED'
+    );
+  }
+
+  function extractJadwalMap(infoData) {
+    const map = {};
+    const list = Array.isArray(infoData?.poliklinik) ? infoData.poliklinik : [];
+    list.forEach((p) => {
+      if (p?.nama) map[p.nama] = p.jadwal;
+    });
+    return map;
+  }
+
+  function readCachedJadwalMap() {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.sessionStorage.getItem(INFO_PELAYANAN_CACHE_KEY);
+      return raw ? extractJadwalMap(JSON.parse(raw)) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeCachedInfoPelayanan(data) {
+    if (!data || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(INFO_PELAYANAN_CACHE_KEY, JSON.stringify(data));
+    } catch {
+      // Abaikan jika storage dibatasi browser
+    }
+  }
+
   const todayIso = new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const tomorrowIso = new Date(Date.now() + 31 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const initialVerified = untrack(() =>
+    auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1
+  );
 
   let poliTujuan = $state('');
   let tanggalKunjungan = $state(todayIso);
   let keluhanAwal = $state('');
-  let jadwalMap = $state({});
+  let jadwalMap = $state(readCachedJadwalMap());
   let errorMsg = $state('');
   let fieldErrors = $state({
     poli: '',
@@ -93,10 +135,8 @@
   let doubleClickDetected = false;
   let idempotencyKey = createRequestKey();
 
-  let verifiedFlag = $state(
-    auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1
-  );
-  let prevVerified = auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1;
+  let verifiedFlag = $state(initialVerified);
+  let prevVerified = initialVerified;
   let checkingVerify = $state(false);
   let warned = false;
   let formTopEl = $state(null);
@@ -104,11 +144,13 @@
   const user = $derived(auth.user);
   const isUnverifiedPasien = $derived(user?.role === 'pasien' && Number(verifiedFlag) === 0);
 
-  async function syncVerificationStatus(manualTrigger = false) {
+  async function syncVerificationStatus(manualTrigger = false, signal = null) {
     if (auth.user?.role !== 'pasien') return;
     if (manualTrigger) checkingVerify = true;
     try {
-      const res = await api.get('/auth/profile');
+      const res = await api.get('/auth/profile', signal ? { signal } : undefined);
+      if (signal?.aborted) return;
+
       const latestVerified = res.data?.is_verified !== undefined ? Number(res.data.is_verified) : 1;
       verifiedFlag = latestVerified;
       if (Number(auth.user?.is_verified) !== latestVerified) {
@@ -133,35 +175,50 @@
       }
 
       prevVerified = latestVerified;
-    } catch {
-      // Abaikan jika profil gagal dimuat sementara
+    } catch (err) {
+      if (!isAbortError(err)) {
+        // Abaikan jika profil gagal dimuat sementara
+      }
     } finally {
       if (manualTrigger) checkingVerify = false;
     }
   }
 
   $effect(() => {
-    untrack(() => {
-      syncVerificationStatus(false);
+    const controller = new AbortController();
+
+    const runInitialSync = () => {
+      if (controller.signal.aborted) return;
+      syncVerificationStatus(false, controller.signal);
 
       api
-        .get('/antrean/info-pelayanan')
+        .get('/antrean/info-pelayanan', { signal: controller.signal })
         .then((res) => {
-          const map = {};
-          const list = Array.isArray(res.data?.poliklinik) ? res.data.poliklinik : [];
-          list.forEach((p) => {
-            if (p?.nama) map[p.nama] = p.jadwal;
-          });
-          jadwalMap = map;
+          if (controller.signal.aborted || !res.data) return;
+          writeCachedInfoPelayanan(res.data);
+          const nextMap = extractJadwalMap(res.data);
+          const changed = Object.keys(nextMap).some((k) => nextMap[k] !== jadwalMap[k]);
+          if (changed) {
+            jadwalMap = nextMap;
+          }
         })
         .catch(() => {});
-    });
+    };
 
-    return mulaiPolling(() => {
-      if (Number(verifiedFlag) === 0) {
-        syncVerificationStatus(false);
-      }
-    });
+    // Jika sudah terverifikasi, tunda sinkronisasi latar belakang agar muat awal tetap ringan
+    const delayMs = untrack(() => (Number(verifiedFlag) === 0 ? 0 : 1500));
+    const timer = setTimeout(runInitialSync, delayMs);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  });
+
+  // Polling hanya dijalankan apabila akun pasien masih menunggu verifikasi
+  $effect(() => {
+    if (!isUnverifiedPasien) return;
+    return mulaiPolling((signal) => syncVerificationStatus(false, signal));
   });
 
   $effect(() => {
@@ -289,7 +346,6 @@
         }
       );
 
-      // Jeda singkat agar klik ganda cepat tetap tertangkap dan terlihat di UI sebelum redirect
       const elapsed = Date.now() - submitStartedAt;
       if (elapsed < 650) {
         await new Promise((resolve) => setTimeout(resolve, 650 - elapsed));
@@ -339,7 +395,7 @@
   const ActivePoliIcon = $derived(activePoli?.icon ?? Stethoscope);
 </script>
 
-<div class="min-h-screen bg-clinical-grid flex flex-col scroll-smooth">
+<div class="min-h-screen bg-clinical-grid flex flex-col">
   <main id="konten-utama" tabindex="-1" class="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-7 space-y-4 sm:space-y-5">
     <div class="flex items-center justify-between gap-3">
       <a
@@ -548,7 +604,7 @@
         </div>
 
         <!-- Langkah 2: Tanggal Kunjungan + Pintasan Cepat -->
-        <div class="space-y-2.5">
+        <div class="daftar-deferred-section space-y-2.5">
           <label for="tgl-kunjungan" class="block text-sm font-bold text-ink">
             2. Tanggal Kunjungan <span class="text-rose-600">*</span>
           </label>
@@ -609,7 +665,7 @@
         </div>
 
         <!-- Langkah 3: Keluhan Utama + Chip Keluhan Cepat -->
-        <div class="space-y-2.5">
+        <div class="daftar-deferred-section space-y-2.5">
           <label for="keluhan-awal" class="block text-sm font-bold text-ink">
             3. Keluhan Utama / Gejala yang Dirasakan <span class="text-rose-600">*</span>
           </label>
@@ -737,5 +793,14 @@
   :global(.board.daftar-board)::before {
     content: none !important;
     display: none !important;
+  }
+
+  :global(.board.daftar-board .ecg-trace-line) {
+    animation-delay: 1.8s;
+  }
+
+  .daftar-deferred-section {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 180px;
   }
 </style>
