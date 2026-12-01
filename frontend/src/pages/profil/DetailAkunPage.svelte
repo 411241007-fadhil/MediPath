@@ -668,8 +668,8 @@
             </div>
           </div>
 
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div class="flex items-center gap-4">
+       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="flex items-start sm:items-center gap-4">
               <div class="relative shrink-0">
                 <div
                   class="w-16 h-16 rounded-2xl bg-white/15 border border-white/30 flex items-center justify-center font-heading font-extrabold text-2xl tracking-tight shadow-inner"
@@ -684,17 +684,17 @@
                 </span>
               </div>
 
-              <div class="min-w-0">
+              <div class="min-w-0 flex-1">
                 <div
                   class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold uppercase tracking-wider {meta.badgeBg}"
                 >
                   <BadgeCheck class="w-3.5 h-3.5" />
                   <span>{meta.label}</span>
                 </div>
-                <h1 class="font-heading text-xl sm:text-2xl font-extrabold mt-1.5 truncate">
+                <h1 class="font-heading text-xl sm:text-2xl font-extrabold mt-1.5 leading-snug break-words">
                   {form.nama_lengkap || 'Detail Akun Pengguna'}
                 </h1>
-                <p class="text-xs text-sky-100/90 font-mono mt-0.5 truncate">
+                <p class="text-xs text-sky-100/90 font-mono mt-1 break-all sm:break-normal">
                   @{form.username || '-'} • {form.email || '-'}
                 </p>
               </div>

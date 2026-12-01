@@ -790,18 +790,30 @@
         </div>
       </div>
     {/if}
-
-    <!-- Bagian 1: Kartu Status Kunjungan Pasien -->
+<!-- Bagian 1: Kartu Status Kunjungan Pasien -->
     <section bind:this={statusSectionEl} aria-label="Status Kunjungan Pasien" class="scroll-mt-36">
       {#if loading && !antreanAktif && riwayatList.length === 0}
-        <div
-          class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-7 shadow-card space-y-5 animate-pulse"
-        >
-          <div class="h-32 bg-slate-200 rounded-2xl"></div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <div class="h-24 bg-slate-100 rounded-2xl"></div>
-            <div class="h-24 bg-slate-100 rounded-2xl"></div>
-            <div class="h-24 bg-slate-100 rounded-2xl col-span-2 sm:col-span-1"></div>
+        <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
+          <div class="board pasien-board on-dark bg-ink px-5 pt-5 pb-12 sm:px-8 sm:pt-7 sm:pb-14 text-white">
+            <span
+              class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/12 ring-1 ring-white/15 text-white text-[11px] font-bold uppercase tracking-wider"
+            >
+              <Activity class="w-3.5 h-3.5 shrink-0" />
+              <span>Memuat Status Kunjungan</span>
+            </span>
+            <p class="font-heading text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-3 leading-snug">
+              Memeriksa Antrean Aktif...
+            </p>
+            <p class="text-xs sm:text-sm text-white/75 mt-1 leading-relaxed">
+              Menghubungkan ke layanan poliklinik Puskesmas Jatirangga
+            </p>
+          </div>
+          <div class="p-4 sm:p-7">
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3.5 animate-pulse">
+              <div class="h-24 bg-slate-100 rounded-2xl"></div>
+              <div class="h-24 bg-slate-100 rounded-2xl"></div>
+              <div class="h-24 bg-slate-100 rounded-2xl col-span-2 sm:col-span-1"></div>
+            </div>
           </div>
         </div>
       {:else if antreanAktif}
@@ -1149,18 +1161,18 @@
       aria-label="Riwayat Kunjungan Poliklinik"
       class="scroll-mt-36 bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden"
     >
-      <div class="px-4 sm:px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
-        <div class="flex items-center gap-2.5 min-w-0">
+      <div class="px-4 sm:px-6 py-4 border-b border-slate-200/80 flex items-start sm:items-center justify-between gap-3">
+        <div class="flex items-start sm:items-center gap-2.5 min-w-0">
           <div
             class="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0"
           >
             <History class="w-4 h-4" />
           </div>
           <div class="min-w-0">
-            <h2 class="font-heading font-bold text-sm sm:text-base text-ink truncate">
+            <h2 class="font-heading font-bold text-sm sm:text-base text-ink leading-snug">
               Riwayat Kunjungan Poliklinik
             </h2>
-            <p class="text-xs text-muted truncate">Catatan kunjungan & status pengambilan obat Anda</p>
+            <p class="text-xs text-muted leading-snug mt-0.5">Catatan kunjungan & status pengambilan obat Anda</p>
           </div>
         </div>
         <span

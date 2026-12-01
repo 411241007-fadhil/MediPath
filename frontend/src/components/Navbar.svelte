@@ -347,7 +347,7 @@
         <a
           href="/profil"
           use:link
-          title="Detail akun"
+          title={user.nama_lengkap}
           class="group flex items-center gap-2.5 h-11 pl-1 pr-3 rounded-full hover:bg-sky-50/80 transition-colors"
         >
           <span
@@ -355,7 +355,7 @@
           >
             {initials}
           </span>
-          <span class="hidden xl:block min-w-0 text-left leading-tight max-w-[10rem]">
+          <span class="hidden xl:block min-w-0 text-left leading-tight max-w-[16rem]">
             <span class="block text-[13px] font-bold text-[#072448] truncate">{user.nama_lengkap}</span>
             <span class="block text-[11px] text-slate-500 truncate">
               {roleLabels[user.role]}{user.poli ? `, ${user.poli}` : ''}
