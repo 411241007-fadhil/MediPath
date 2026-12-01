@@ -23,9 +23,9 @@ const SOUND_FILES = {
 const SOUND_KEYS = Object.keys(SOUND_FILES);
 
 const preloadedTracks = {
-  call: { audio: null, ready: false, failed: false },
-  farmasi: { audio: null, ready: false, failed: false },
-  warning: { audio: null, ready: false, failed: false },
+  call: { audio: null, ready: false, failed: false, active: false },
+  farmasi: { audio: null, ready: false, failed: false, active: false },
+  warning: { audio: null, ready: false, failed: false, active: false },
 };
 
 function initPreloadedAudio() {
@@ -108,22 +108,22 @@ function bindSilentAudioWarmup() {
 
     for (const key of SOUND_KEYS) {
       const track = preloadedTracks[key];
-      if (!track.audio || track.failed) continue;
-      if (!track.ready) {
-        track.audio.load();
-        continue;
-      }
+      if (!track.audio || track.failed || track.active) continue;
       try {
         const prevMuted = track.audio.muted;
         track.audio.muted = true;
         const p = track.audio.play();
         if (p && typeof p.then === 'function') {
           p.then(() => {
-            track.audio.pause();
-            track.audio.currentTime = 0;
-            track.audio.muted = prevMuted;
+            if (!track.active) {
+              track.audio.pause();
+              track.audio.currentTime = 0;
+              track.audio.muted = prevMuted;
+            }
           }).catch(() => {
-            track.audio.muted = prevMuted;
+            if (!track.active) {
+              track.audio.muted = prevMuted;
+            }
           });
         }
       } catch {
@@ -227,16 +227,33 @@ function playNotificationSound(type, options = {}) {
         : synthesizeWarningChime;
   const track = preloadedTracks[soundKey];
 
-  if (track?.audio && track.ready && !track.failed) {
+  if (track?.audio && !track.failed) {
     try {
-      track.audio.pause();
-      track.audio.currentTime = 0;
+      track.active = true;
+      track.audio.muted = false;
+      if (track.audio.readyState === 0) {
+        track.audio.load();
+      }
+      if (!track.audio.paused || track.audio.currentTime > 0) {
+        track.audio.pause();
+        track.audio.currentTime = 0;
+      }
+      track.audio.onended = () => {
+        track.active = false;
+      };
       const p = track.audio.play();
       if (p && typeof p.catch === 'function') {
-        p.catch(() => fallbackFn());
+        p.catch((err) => {
+          track.active = false;
+          if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') {
+            return;
+          }
+          fallbackFn();
+        });
       }
       return;
     } catch {
+      track.active = false;
       fallbackFn();
       return;
     }
