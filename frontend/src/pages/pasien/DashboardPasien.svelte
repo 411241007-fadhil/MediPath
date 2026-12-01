@@ -801,7 +801,7 @@
           </span>
           <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
             <span class="live-dot shrink-0"></span>
-            <span>Tersinkron real-time</span>
+            <span>Real Time</span>
           </span>
         </div>
         <h1 class="font-heading text-[1.55rem] sm:text-3xl font-extrabold text-ink mt-1.5 leading-tight break-words">

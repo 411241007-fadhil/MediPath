@@ -658,7 +658,7 @@
             class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200/80 text-[11px] font-semibold text-[#0D4A8C]"
           >
             <span class="live-dot shrink-0"></span>
-            <span>Tersinkron otomatis</span>
+            <span>Real Time</span>
           </span>
         </div>
         <h1 class="font-heading text-xl sm:text-2xl font-bold text-[#072448]">
@@ -680,7 +680,7 @@
       >
         {#if justRefreshed && !refreshing}
           <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>Tersinkron</span>
+          <span>Real Time</span>
         {:else}
           <RefreshCw
             class="w-4 h-4 text-[#0D4A8C] shrink-0 {refreshing || loading

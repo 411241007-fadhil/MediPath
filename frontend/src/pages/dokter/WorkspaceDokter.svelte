@@ -557,7 +557,7 @@
           </span>
           <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-semibold text-muted">
             <span class="live-dot shrink-0"></span>
-            <span>Tersinkron tiap 3 detik</span>
+            <span>Real Time</span>
           </span>
         </div>
         <h1 class="font-heading text-lg sm:text-xl font-bold text-ink mt-1">
@@ -873,7 +873,7 @@
               </button>
             </nav>
 
-            <!-- Header Identitas Pasien dengan Efek Denyut Jantung (ECG — seragam dengan DetailAkunPage) -->
+            <!-- Header Identitas Pasien dengan Efek Denyut Jantung (ECG) -->
             <div
               class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white p-5 sm:p-6 shadow-card border border-sky-400/20"
             >
@@ -886,25 +886,27 @@
                 class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_bottom_left,rgba(103,232,249,0.12),transparent_50%)]"
               ></div>
 
+              <!-- Gelombang ECG ditempatkan di ruang tengah-kanan agar tidak menabrak lencana Selesai maupun kotak Keluhan Awal -->
               <svg
                 aria-hidden="true"
-                viewBox="0 0 900 120"
+                viewBox="0 0 720 100"
                 preserveAspectRatio="none"
-                class="pointer-events-none absolute inset-x-0 top-1 w-full h-24 opacity-85"
+                class="pointer-events-none absolute top-2 left-16 right-4 sm:left-20 sm:right-36 h-16 sm:h-[72px] opacity-80"
               >
                 <defs>
                   <linearGradient id="dokter-ecg-pulse-grad" x1="0%" y1="0%" x2="100%" y2="0%">
                     <stop offset="0%" stop-color="#38BDF8" stop-opacity="0" />
-                    <stop offset="50%" stop-color="#7DD3FC" stop-opacity="0.85" />
-                    <stop offset="85%" stop-color="#34D399" stop-opacity="0.95" />
+                    <stop offset="25%" stop-color="#7DD3FC" stop-opacity="0.65" />
+                    <stop offset="65%" stop-color="#34D399" stop-opacity="0.9" />
+                    <stop offset="88%" stop-color="#A7F3D0" stop-opacity="0.55" />
                     <stop offset="100%" stop-color="#A7F3D0" stop-opacity="0" />
                   </linearGradient>
                 </defs>
 
                 <path
-                  d="M0 78 L180 78 L198 78 L208 62 L218 92 L228 32 L240 105 L252 54 L262 78 L470 78 L488 78 L498 60 L508 94 L518 26 L530 108 L542 52 L552 78 L740 78 L758 78 L768 64 L778 90 L788 38 L800 102 L812 58 L822 78 L900 78"
+                  d="M0 58 L210 58 L226 58 L236 44 L246 70 L256 18 L268 84 L280 38 L290 58 L440 58 L456 58 L466 42 L476 72 L486 14 L498 86 L510 36 L520 58 L720 58"
                   fill="none"
-                  stroke="rgba(186, 230, 253, 0.16)"
+                  stroke="rgba(186, 230, 253, 0.14)"
                   stroke-width="2"
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -912,10 +914,10 @@
 
                 <path
                   class="ecg-trace-line"
-                  d="M0 78 L180 78 L198 78 L208 62 L218 92 L228 32 L240 105 L252 54 L262 78 L470 78 L488 78 L498 60 L508 94 L518 26 L530 108 L542 52 L552 78 L740 78 L758 78 L768 64 L778 90 L788 38 L800 102 L812 58 L822 78 L900 78"
+                  d="M0 58 L210 58 L226 58 L236 44 L246 70 L256 18 L268 84 L280 38 L290 58 L440 58 L456 58 L466 42 L476 72 L486 14 L498 86 L510 36 L520 58 L720 58"
                   fill="none"
                   stroke="url(#dokter-ecg-pulse-grad)"
-                  stroke-width="2.6"
+                  stroke-width="2.5"
                   stroke-linecap="round"
                   stroke-linejoin="round"
                 />
@@ -961,15 +963,15 @@
                   </div>
                 </div>
 
-                <!-- Kotak Keluhan Awal Pasien -->
+                <!-- Kotak Keluhan Awal Pasien (Transparan dengan Kontras Teks Jelas) -->
                 <div
-                  class="rounded-2xl bg-[#062040]/75 border border-white/15 px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3"
+                  class="rounded-2xl bg-white/10 border border-white/25 px-3.5 sm:px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3"
                 >
-                  <p class="min-w-0 flex-1 text-xs text-sky-50 leading-relaxed break-words">
+                  <p class="min-w-0 flex-1 text-xs sm:text-[13px] text-white leading-relaxed break-words">
                     <span class="font-semibold text-sky-200">Keluhan Awal:</span>
-                    <strong class="text-white ml-1">{selectedPasien.keluhan_awal}</strong>
+                    <strong class="font-bold text-white ml-1">{selectedPasien.keluhan_awal}</strong>
                   </p>
-                  <span class="text-[11px] font-semibold text-emerald-200 shrink-0">
+                  <span class="text-xs font-bold text-emerald-200 tracking-wide shrink-0">
                     {user?.poli || 'Poliklinik'}
                   </span>
                 </div>
