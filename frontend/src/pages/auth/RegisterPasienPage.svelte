@@ -1,4 +1,4 @@
-<!-- frontend/src/pages/auth/RegisterPasien.svelte -->
+<!-- frontend/src/pages/auth/RegisterPasienPage.svelte -->
 <script>
   import { AlertCircle, Eye, EyeOff, ArrowLeft, Loader2 } from '@lucide/svelte';
   import Logo from '../../components/Logo.svelte';
@@ -12,10 +12,15 @@
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
   ];
 
-  function getTodayIso() {
+  function getMaxTanggalLahirIso(minAge = 17) {
     const now = new Date();
+    const y = now.getFullYear() - minAge;
+    const m = now.getMonth() + 1;
+    const d = now.getDate();
+    const cek = new Date(y, m - 1, d);
     const p = (n) => String(n).padStart(2, '0');
-    return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    if (cek.getMonth() !== m - 1) return `${y}-${p(m)}-28`;
+    return `${y}-${p(m)}-${p(d)}`;
   }
 
   function isTanggalLahirValid(isoDate) {
@@ -23,7 +28,24 @@
     const [y, m, d] = isoDate.split('-').map(Number);
     const dt = new Date(y, m - 1, d);
     if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return false;
-    return isoDate >= '1900-01-01' && isoDate < getTodayIso();
+    return isoDate >= '1900-01-01' && isoDate <= getMaxTanggalLahirIso(17);
+  }
+
+  function getAlamatError(rawAlamat) {
+    const alamat = (rawAlamat || '').trim();
+    if (!alamat) {
+      return 'Alamat domisili wajib diisi lengkap.';
+    }
+    if (alamat.length < 10) {
+      return 'Alamat domisili terlalu singkat. Cantumkan nama jalan/blok, RT/RW, kelurahan, dan kecamatan (minimal 10 karakter).';
+    }
+    if (!/[a-zA-ZÀ-ÿ]{3,}/.test(alamat) || /(.)\1{4,}/.test(alamat)) {
+      return 'Alamat domisili tidak valid. Tuliskan nama jalan, RT/RW, kelurahan, atau kecamatan dengan benar.';
+    }
+    if (alamat.split(/\s+/).filter(Boolean).length < 2) {
+      return 'Alamat domisili belum lengkap. Sertakan minimal nama jalan/lingkungan dan kelurahan atau kecamatan.';
+    }
+    return '';
   }
 
   let form = $state({
@@ -53,7 +75,7 @@
     const dt = new Date(tahun, bulan - 1, hari);
     if (dt.getFullYear() !== tahun || dt.getMonth() !== bulan - 1 || dt.getDate() !== hari) return null;
     const iso = `${tahun}-${String(bulan).padStart(2, '0')}-${String(hari).padStart(2, '0')}`;
-    if (iso < '1900-01-01' || iso >= getTodayIso()) return null;
+    if (iso < '1900-01-01' || iso > getMaxTanggalLahirIso(17)) return null;
     return { iso, jk, label: `${hari} ${BULAN_NAMA[bulan - 1]} ${tahun}` };
   });
 
@@ -67,16 +89,34 @@
   let errors = $state({});
   let serverError = $state('');
   let isSubmitting = $state(false);
+  let dateInputHas8Digits = $state(false);
 
   $effect(() => {
     if (form.tanggal_lahir && errors.tanggal_lahir && isTanggalLahirValid(form.tanggal_lahir)) {
       const { tanggal_lahir: _, ...rest } = errors;
       errors = rest;
+      dateInputHas8Digits = false;
     }
   });
 
+  $effect(() => {
+    if (errors.alamat && !getAlamatError(form.alamat)) {
+      const { alamat: _, ...rest } = errors;
+      errors = rest;
+    }
+  });
+
+  function readDateFieldRaw() {
+    if (typeof document === 'undefined') return '';
+    return document.getElementById('reg-tgl-lahir')?.value?.trim() || '';
+  }
+
   function validate() {
     const newErrors = {};
+    const rawTgl = readDateFieldRaw();
+    const digitsOnly = rawTgl.replace(/\D/g, '');
+    dateInputHas8Digits = digitsOnly.length === 8;
+
     if (!/^\d{16}$/.test(form.nik)) {
       newErrors.nik = 'NIK wajib terdiri dari tepat 16 digit angka sesuai KTP.';
     }
@@ -88,15 +128,40 @@
       newErrors.nama_lengkap = 'Nama lengkap wajib diisi.';
     }
     if (!form.tanggal_lahir) {
-      newErrors.tanggal_lahir = 'Isi tanggal lahir lengkap (HH/BB/TTTT) dengan tanggal yang valid.';
+      if (digitsOnly.length === 8) {
+        const isoFromRaw = `${digitsOnly.slice(4, 8)}-${digitsOnly.slice(2, 4)}-${digitsOnly.slice(0, 2)}`;
+        const [y, mo, d] = [
+          Number(digitsOnly.slice(4, 8)),
+          Number(digitsOnly.slice(2, 4)),
+          Number(digitsOnly.slice(0, 2)),
+        ];
+        const dt = new Date(y, mo - 1, d);
+        const kalenderSah =
+          dt.getFullYear() === y && dt.getMonth() === mo - 1 && dt.getDate() === d;
+        if (!kalenderSah) {
+          newErrors.tanggal_lahir = 'Tanggal tidak valid. Periksa hari, bulan, dan tahunnya.';
+        } else if (isoFromRaw > getMaxTanggalLahirIso(17)) {
+          newErrors.tanggal_lahir = 'Usia minimal 17 tahun sesuai kepemilikan KTP.';
+        } else if (isoFromRaw < '1900-01-01') {
+          newErrors.tanggal_lahir = 'Tahun lahir tidak boleh sebelum 1900.';
+        } else {
+          newErrors.tanggal_lahir = 'Tanggal lahir tidak valid.';
+        }
+      } else {
+        newErrors.tanggal_lahir = 'Tanggal lahir wajib diisi lengkap (HH/BB/TTTT).';
+      }
     } else if (!isTanggalLahirValid(form.tanggal_lahir)) {
-      newErrors.tanggal_lahir = 'Tanggal lahir tidak valid. Gunakan tanggal sebelum hari ini.';
+      newErrors.tanggal_lahir = 'Usia minimal 17 tahun sesuai kepemilikan KTP.';
     }
     if (!form.no_hp.trim()) {
       newErrors.no_hp = 'Nomor telepon aktif wajib diisi.';
     }
-    if (!form.email.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       newErrors.email = 'Format alamat email tidak valid.';
+    }
+    const alamatErr = getAlamatError(form.alamat);
+    if (alamatErr) {
+      newErrors.alamat = alamatErr;
     }
     if (form.password.length < 6) {
       newErrors.password = 'Kata sandi minimal 6 karakter.';
@@ -111,10 +176,34 @@
 
     serverError = '';
     if (!validate()) {
-      toast.warning(
-        'Mohon periksa kembali kolom yang bertanda merah sebelum melanjutkan.',
-        'Data Belum Lengkap'
-      );
+      const rawTgl = readDateFieldRaw();
+      const hasEmptyRequired =
+        !form.nik.trim() ||
+        !form.nama_lengkap.trim() ||
+        (!form.tanggal_lahir && rawTgl.replace(/\D/g, '').length === 0) ||
+        !form.no_hp.trim() ||
+        !form.email.trim() ||
+        !form.alamat.trim() ||
+        !form.username.trim() ||
+        !form.password;
+
+      const errorMessages = Object.values(errors);
+      if (errorMessages.length === 1) {
+        toast.warning(
+          errorMessages[0],
+          hasEmptyRequired ? 'Data Belum Lengkap' : 'Data Belum Valid'
+        );
+      } else if (hasEmptyRequired) {
+        toast.warning(
+          'Mohon lengkapi dan periksa kembali kolom yang bertanda merah sebelum melanjutkan.',
+          'Data Belum Lengkap'
+        );
+      } else {
+        toast.warning(
+          'Mohon periksa kembali kolom yang bertanda merah sebelum melanjutkan.',
+          'Data Belum Valid'
+        );
+      }
       return;
     }
 
@@ -122,6 +211,9 @@
     try {
       await api.post('/auth/register', {
         ...form,
+        nama_lengkap: form.nama_lengkap.trim(),
+        email: form.email.trim().toLowerCase(),
+        alamat: form.alamat.trim(),
         username: form.username.trim().toLowerCase(),
       });
 
@@ -314,10 +406,10 @@
                     Isi dari NIK: {saranNik.label} · {saranNik.jk}
                   </button>
                 {/if}
-                {#if errors.tanggal_lahir}
+                {#if errors.tanggal_lahir && !dateInputHas8Digits}
                   <p class="text-xs text-rose-700 mt-1.5">{errors.tanggal_lahir}</p>
                 {:else if form.tanggal_lahir && !isTanggalLahirValid(form.tanggal_lahir)}
-                  <p class="text-xs text-rose-700 mt-1.5">Tanggal lahir tidak valid. Gunakan tanggal sebelum hari ini.</p>
+                  <p class="text-xs text-rose-700 mt-1.5">Usia minimal 17 tahun sesuai kepemilikan KTP.</p>
                 {/if}
               </div>
 
@@ -394,18 +486,19 @@
             </div>
 
             <div>
-              <label for="reg-alamat" class={label}>
-                Alamat domisili <span class="font-normal text-muted">(opsional)</span>
-              </label>
+              <label for="reg-alamat" class={label}>Alamat domisili</label>
               <textarea
                 id="reg-alamat"
                 name="medipath_reg_address"
                 rows="3"
+                required
                 disabled={isSubmitting}
                 bind:value={form.alamat}
                 placeholder="Nama jalan, RT/RW, kelurahan, kecamatan"
-                class="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-base sm:text-[15px] text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow] disabled:opacity-65"
+                aria-invalid={errors.alamat ? 'true' : undefined}
+                class="w-full px-4 py-3 rounded-xl border bg-white text-base sm:text-[15px] text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow] disabled:opacity-65 {errors.alamat ? fieldBad : fieldOk}"
               ></textarea>
+              {#if errors.alamat}<p class="text-xs text-rose-700 mt-1.5">{errors.alamat}</p>{/if}
             </div>
           </fieldset>
 

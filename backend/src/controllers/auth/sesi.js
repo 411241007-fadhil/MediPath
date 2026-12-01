@@ -38,6 +38,22 @@ const catatGagal = (kunci) => {
   }
 };
 
+function getAlamatError(rawAlamat) {
+  const teks = typeof rawAlamat === 'string' ? rawAlamat.trim() : '';
+  if (!teks) {
+    return 'Alamat domisili wajib diisi lengkap.';
+  }
+  if (teks.length < 10) {
+    return 'Alamat domisili terlalu singkat (minimal 10 karakter).';
+  }
+  if (!/[a-zA-ZÀ-ÿ]{3,}/.test(teks) || /(.)\1{4,}/.test(teks)) {
+    return 'Alamat domisili tidak valid. Tuliskan nama jalan, RT/RW, kelurahan, atau kecamatan dengan benar.';
+  }
+  if (teks.split(/\s+/).filter(Boolean).length < 2) {
+    return 'Alamat domisili belum lengkap. Sertakan minimal nama jalan/lingkungan dan kelurahan atau kecamatan.';
+  }
+  return '';
+}
 
 // Registrasi Akun Pasien Mandiri (Status awal is_verified = 0 untuk diverifikasi Admin Loket)
 exports.register = async (req, res) => {
@@ -69,7 +85,7 @@ exports.register = async (req, res) => {
   }
 
   if (!nama_lengkap?.trim() || !tanggal_lahir || !jenis_kelamin || !no_hp || !email || !password) {
-    return res.status(400).json({ message: 'Seluruh kolom wajib bertanda (*) harus diisi.' });
+    return res.status(400).json({ message: 'Seluruh kolom wajib harus diisi.' });
   }
   if (!isTanggalLahirValid(tanggal_lahir)) {
     return res.status(400).json({
@@ -88,6 +104,11 @@ exports.register = async (req, res) => {
   }
   if (!EMAIL_RE.test(String(email).trim())) {
     return res.status(400).json({ field: 'email', message: 'Format alamat email tidak valid.' });
+  }
+
+  const alamatError = getAlamatError(alamat);
+  if (alamatError) {
+    return res.status(400).json({ field: 'alamat', message: alamatError });
   }
 
   if (typeof password !== 'string' || password.length < 6) {
@@ -125,7 +146,8 @@ exports.register = async (req, res) => {
       });
     }
 
-    const [cekEmail] = await conn.query('SELECT id_pengguna FROM pengguna WHERE email = ?', [email]);
+    const cleanEmail = String(email).trim();
+    const [cekEmail] = await conn.query('SELECT id_pengguna FROM pengguna WHERE email = ?', [cleanEmail]);
     if (cekEmail.length > 0) {
       await conn.rollback();
       return res.status(400).json({ field: 'email', message: 'Alamat email sudah terdaftar.' });
@@ -135,13 +157,13 @@ exports.register = async (req, res) => {
 
     const [userResult] = await conn.query(
       'INSERT INTO pengguna (username, email, password, nama_lengkap, role, is_verified) VALUES (?, ?, ?, ?, ?, 0)',
-      [cleanUsername, email.trim(), hashedPassword, nama_lengkap.trim(), 'pasien']
+      [cleanUsername, cleanEmail, hashedPassword, nama_lengkap.trim(), 'pasien']
     );
 
     await conn.query(
       `INSERT INTO pasien (id_pengguna, nik, tanggal_lahir, jenis_kelamin, no_hp, alamat)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [userResult.insertId, nik, tanggal_lahir, jenis_kelamin, no_hp.trim(), alamat || '']
+      [userResult.insertId, nik, tanggal_lahir, jenis_kelamin, no_hp.trim(), alamat.trim()]
     );
 
     await conn.commit();
