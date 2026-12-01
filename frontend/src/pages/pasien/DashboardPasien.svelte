@@ -1,3 +1,4 @@
+<!-- frontend/src/pages/pasien/DashboardPasien.svelte -->
 <script>
   import EmptyState from '../../components/EmptyState.svelte';
   import { untrack } from 'svelte';
@@ -21,6 +22,7 @@
     Smile,
     Heart,
     History,
+    ChevronDown,
   } from '@lucide/svelte';
   import api from '../../lib/api.js';
   import { auth, updateUser } from '../../lib/auth.svelte.js';
@@ -28,6 +30,10 @@
   import { link } from '../../lib/router.svelte.js';
   import { scrollToEl } from '../../lib/scroll.js';
   import StatusBadge from '../../components/StatusBadge.svelte';
+
+  const POLL_INTERVAL_MS = 3000;
+  const POLL_INITIAL_DELAY_MS = 5000;
+  const RIWAYAT_STEP = 10;
 
   const tahapanAlur = [
     { key: 'loket', label: '1. Antrean Loket', desc: 'Menunggu panggilan poliklinik' },
@@ -65,8 +71,89 @@
 
   const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
 
+  function isAbortError(err) {
+    return (
+      err?.name === 'AbortError' ||
+      err?.name === 'CanceledError' ||
+      err?.code === 'ERR_CANCELED'
+    );
+  }
+
+  function buildAntreanSignature(a) {
+    if (!a) return 'none';
+    const items = Array.isArray(a.items) ? a.items : [];
+    const itemsSig = items
+      .map((it) => `${it.id_detail || ''}:${it.nama_obat || ''}:${toBool(it.is_resep_luar) ? 1 : 0}`)
+      .join(',');
+    return [
+      a.id_pendaftaran,
+      a.no_antrean,
+      a.poli_tujuan,
+      a.status_antrean,
+      a.id_resep || '',
+      a.status_penyiapan || '',
+      a.sisa_antrean ?? a.antrean_sebelumnya ?? a.jumlah_menunggu ?? 0,
+      a.estimasi_menit ?? a.estimasi_waktu ?? '',
+      a.pesan_notifikasi || '',
+      a.catatan_resep_luar || '',
+      a.call_seq || 0,
+      a.called_at || '',
+      itemsSig,
+    ].join('|');
+  }
+
+  function buildRiwayatSignature(list) {
+    return `${list.length}:${list
+      .map(
+        (r) =>
+          `${r.id_pendaftaran}-${r.no_antrean}-${r.status_antrean}-${r.status_penyiapan || ''}-${r.catatan_resep_luar || ''}`
+      )
+      .join('|')}`;
+  }
+
+  function buildInfoSignature(info) {
+    if (!info) return 'none';
+    const polis = Array.isArray(info.poliklinik)
+      ? info.poliklinik.map((p) => `${p.nama}:${p.kode}:${p.jadwal}`).join(',')
+      : '';
+    return `${info.nama_faskes || ''}|${info.jam_operasional || ''}|${polis}`;
+  }
+
   const CALL_ANNOUNCED_STORAGE_KEY = 'medipath_last_announced_call';
   const FARMASI_ANNOUNCED_STORAGE_KEY = 'medipath_last_announced_farmasi';
+  const UNVERIFIED_WARNED_STORAGE_KEY = 'medipath_unverified_warned';
+
+  function getUnverifiedStorageKey(u) {
+    const uid = u?.id_user ?? u?.id ?? u?.nik ?? u?.email ?? 'guest';
+    return `${UNVERIFIED_WARNED_STORAGE_KEY}_${uid}`;
+  }
+
+  function hasUnverifiedWarned(u) {
+    if (!u || typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(getUnverifiedStorageKey(u)) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function markUnverifiedWarned(u) {
+    if (!u || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(getUnverifiedStorageKey(u), '1');
+    } catch {
+      // Abaikan jika storage dibatasi browser
+    }
+  }
+
+  function clearUnverifiedWarned(u) {
+    if (!u || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.removeItem(getUnverifiedStorageKey(u));
+    } catch {
+      // Abaikan jika storage dibatasi browser
+    }
+  }
 
   function getCallEventSignature(snap) {
     if (!snap || snap.status_antrean !== 'Dipanggil') return '';
@@ -142,6 +229,7 @@
   let riwayatList = $state([]);
   let infoPelayanan = $state(null);
   let loading = $state(true);
+  let visibleRiwayatLimit = $state(RIWAYAT_STEP);
 
   let verifiedFlag = $state(initialVerified);
   let checkingVerify = $state(false);
@@ -152,6 +240,13 @@
   let prevAntreanSnapshot = null;
   let activeCallToastId = null;
 
+  let activeController = null;
+  let activeIsSilent = false;
+  let isDestroyed = false;
+  let lastAntreanSig = '';
+  let lastRiwayatSig = '';
+  let lastInfoSig = '';
+
   // Elemen untuk Smooth Scroll antarbagian
   let statusSectionEl = $state(null);
   let jadwalSectionEl = $state(null);
@@ -159,6 +254,9 @@
 
   const user = $derived(auth.user);
   const isUnverifiedPasien = $derived(user?.role === 'pasien' && Number(verifiedFlag) === 0);
+
+  const visibleRiwayatList = $derived(riwayatList.slice(0, visibleRiwayatLimit));
+  const hasMoreRiwayat = $derived(riwayatList.length > visibleRiwayatLimit);
 
   let activeSection = $state('status');
   let isProgrammaticScroll = false;
@@ -254,9 +352,6 @@
         }
       : null;
 
-    // Saat halaman dibuka / berpindah dari halaman lain, sinkronkan state awal tanpa
-    // membunyikan ulang status panggilan poli lama, namun tetap umumkan sekali per sesi
-    // bila obat farmasi sudah berstatus Siap Diambil dan belum pernah diumumkan.
     if (isInitial) {
       prevAntreanSnapshot = currentSnap;
       if (currentSnap?.status_antrean === 'Dipanggil') {
@@ -430,23 +525,57 @@
     }
   }
 
-  async function loadDataPasien(silent = false, manualVerifyCheck = false) {
+  async function loadDataPasien(silent = false, manualVerifyCheck = false, externalSignal = null) {
+    if (isDestroyed) return;
+    if (silent && activeController && !activeIsSilent) return;
+
+    if (activeController) {
+      activeController.abort();
+    }
+
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    activeController = controller;
+    activeIsSilent = silent;
+
     if (!silent) loading = true;
     if (manualVerifyCheck) checkingVerify = true;
 
     try {
       const [statusRes, infoRes, profileRes] = await Promise.allSettled([
-        api.get('/antrean/pasien-saya'),
-        api.get('/antrean/info-pelayanan'),
-        api.get('/auth/profile'),
+        api.get('/antrean/pasien-saya', { signal: controller.signal }),
+        api.get('/antrean/info-pelayanan', { signal: controller.signal }),
+        api.get('/auth/profile', { signal: controller.signal }),
       ]);
+
+      if (isDestroyed || controller.signal.aborted) return;
 
       if (statusRes.status === 'fulfilled') {
         const nextAntrean = statusRes.value.data?.antreanAktif || null;
-        antreanAktif = nextAntrean;
-        riwayatList = Array.isArray(statusRes.value.data?.riwayat)
+        const nextRiwayat = Array.isArray(statusRes.value.data?.riwayat)
           ? statusRes.value.data.riwayat
           : [];
+
+        const nextAntreanSig = buildAntreanSignature(nextAntrean);
+        const nextRiwayatSig = buildRiwayatSignature(nextRiwayat);
+
+        if (nextAntreanSig !== lastAntreanSig) {
+          lastAntreanSig = nextAntreanSig;
+          antreanAktif = nextAntrean;
+        }
+
+        if (nextRiwayatSig !== lastRiwayatSig) {
+          lastRiwayatSig = nextRiwayatSig;
+          riwayatList = nextRiwayat;
+        }
 
         const isInitial = !hasInitialStatusSync;
         hasInitialStatusSync = true;
@@ -457,7 +586,12 @@
       }
 
       if (infoRes.status === 'fulfilled') {
-        infoPelayanan = infoRes.value.data || null;
+        const nextInfo = infoRes.value.data || null;
+        const nextInfoSig = buildInfoSignature(nextInfo);
+        if (nextInfoSig !== lastInfoSig) {
+          lastInfoSig = nextInfoSig;
+          infoPelayanan = nextInfo;
+        }
       }
 
       if (profileRes.status === 'fulfilled' && profileRes.value.data) {
@@ -472,6 +606,7 @@
         }
 
         if (prevVerified === 0 && latestVerified === 1) {
+          clearUnverifiedWarned(auth.user);
           toast.success(
             'Identitas akun Anda telah diverifikasi oleh Admin Loket. Anda sekarang dapat mendaftar berobat dan mengambil nomor antrean.',
             'Akun Berhasil Diverifikasi'
@@ -485,20 +620,50 @@
 
         prevVerified = latestVerified;
       }
+    } catch (err) {
+      if (isDestroyed || isAbortError(err)) return;
     } finally {
-      if (!silent) loading = false;
-      if (manualVerifyCheck) checkingVerify = false;
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (activeController === controller) {
+        activeController = null;
+        activeIsSilent = false;
+        if (!isDestroyed) {
+          if (!silent) loading = false;
+          if (manualVerifyCheck) checkingVerify = false;
+        }
+      }
     }
   }
 
   $effect(() => {
+    isDestroyed = false;
     untrack(() => loadDataPasien(false, false));
-    return mulaiPolling(() => loadDataPasien(true, false));
+
+    let stopPolling = null;
+    const delayTimer = setTimeout(() => {
+      if (!isDestroyed) {
+        stopPolling = mulaiPolling(
+          (signal) => loadDataPasien(true, false, signal),
+          POLL_INTERVAL_MS
+        );
+      }
+    }, POLL_INITIAL_DELAY_MS);
+
+    return () => {
+      isDestroyed = true;
+      clearTimeout(delayTimer);
+      if (stopPolling) stopPolling();
+      if (activeController) activeController.abort();
+    };
   });
 
   $effect(() => {
-    if (isUnverifiedPasien && !warned) {
+    const currentUser = user;
+    if (isUnverifiedPasien && currentUser && !warned && !hasUnverifiedWarned(currentUser)) {
       warned = true;
+      markUnverifiedWarned(currentUser);
       toast.warning(
         'Akun Anda belum diverifikasi oleh Admin Loket. Fitur pendaftaran berobat dan pengambilan antrean akan aktif setelah identitas KTP/NIK diverifikasi.',
         'Akun Menunggu Verifikasi',
@@ -621,11 +786,11 @@
   }
 </script>
 
-<div class="min-h-screen bg-clinical-grid flex flex-col scroll-smooth">
+<div class="bg-clinical-grid flex flex-col">
   <main
     id="konten-utama"
     tabindex="-1"
-    class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-7 pb-[calc(7.5rem+env(safe-area-inset-bottom))] sm:pb-12 space-y-5 sm:space-y-6"
+    class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-7 pb-[calc(6.75rem+env(safe-area-inset-bottom))] lg:pb-10 space-y-5 sm:space-y-6"
   >
     <!-- Header Portal Pasien -->
     <div class="page-head flex flex-col lg:flex-row lg:items-end justify-between gap-4">
@@ -656,9 +821,10 @@
           type="button"
           onclick={() => loadDataPasien(false, false)}
           disabled={loading}
+          aria-busy={loading}
           class="min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 active:scale-[0.98] text-xs sm:text-sm font-semibold text-slate-800 shadow-2xs transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] shrink-0"
         >
-          <RefreshCw class="w-4 h-4 text-slate-600 {loading ? 'animate-spin' : ''}" />
+          <RefreshCw class="w-4 h-4 text-slate-600 {loading ? 'animate-spin motion-reduce:animate-none' : ''}" />
           <span>Segarkan</span>
         </button>
 
@@ -689,7 +855,7 @@
     <!-- Navigasi bagian -->
     <nav
       aria-label="Navigasi bagian portal pasien"
-      class="sticky top-[var(--topbar-h,4rem)] z-20 -mx-4 px-3 sm:mx-0 sm:px-2 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] sm:rounded-2xl sm:border flex items-center sm:gap-1"
+      class="sticky top-[var(--topbar-h,4rem)] z-20 -mx-4 px-3 sm:mx-0 sm:px-2 bg-white border-b border-slate-200/90 shadow-[0_2px_10px_-4px_rgba(15,23,42,0.08)] sm:rounded-2xl sm:border flex items-center sm:gap-1"
     >
       {#each [
         { id: 'status', label: 'Antrean', desktopLabel: 'Status antrean', icon: Activity, el: () => statusSectionEl, show: true },
@@ -748,7 +914,7 @@
           onclick={() => loadDataPasien(true, true)}
           class="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs font-semibold shadow-2xs transition-all duration-200 shrink-0 disabled:opacity-60"
         >
-          <RefreshCw class="w-3.5 h-3.5 {checkingVerify ? 'animate-spin' : ''}" />
+          <RefreshCw class="w-3.5 h-3.5 {checkingVerify ? 'animate-spin motion-reduce:animate-none' : ''}" />
           <span>{checkingVerify ? 'Memeriksa...' : 'Cek Status Verifikasi'}</span>
         </button>
       </div>
@@ -790,7 +956,8 @@
         </div>
       </div>
     {/if}
-<!-- Bagian 1: Kartu Status Kunjungan Pasien -->
+
+    <!-- Bagian 1: Kartu Status Kunjungan Pasien -->
     <section bind:this={statusSectionEl} aria-label="Status Kunjungan Pasien" class="scroll-mt-36">
       {#if loading && !antreanAktif && riwayatList.length === 0}
         <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
@@ -809,7 +976,7 @@
             </p>
           </div>
           <div class="p-4 sm:p-7">
-            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3.5 animate-pulse">
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3.5 animate-pulse motion-reduce:animate-none">
               <div class="h-24 bg-slate-100 rounded-2xl"></div>
               <div class="h-24 bg-slate-100 rounded-2xl"></div>
               <div class="h-24 bg-slate-100 rounded-2xl col-span-2 sm:col-span-1"></div>
@@ -1192,7 +1359,7 @@
         </div>
       {:else}
         <div class="divide-y divide-slate-200/80">
-          {#each riwayatList as item (item.id_pendaftaran)}
+          {#each visibleRiwayatList as item (item.id_pendaftaran)}
             {@const itemList = Array.isArray(item.items) ? item.items : []}
             {@const itemSemuaLuar =
               toBool(item.is_semua_resep_luar) ||
@@ -1273,6 +1440,31 @@
               {/if}
             </div>
           {/each}
+        </div>
+
+        <div
+          class="px-4 sm:px-6 py-3 bg-slate-50/85 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-muted"
+        >
+          <span>
+            Menampilkan
+            <strong class="text-ink font-semibold">{visibleRiwayatList.length}</strong>
+            dari
+            <strong class="text-ink font-semibold">{riwayatList.length}</strong>
+            riwayat kunjungan
+          </span>
+
+          {#if hasMoreRiwayat}
+            <button
+              type="button"
+              onclick={() => {
+                visibleRiwayatLimit += RIWAYAT_STEP;
+              }}
+              class="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-tealMed transition-colors"
+            >
+              <span>Muat Lebih Banyak ({riwayatList.length - visibleRiwayatList.length} lagi)</span>
+              <ChevronDown class="w-3.5 h-3.5" />
+            </button>
+          {/if}
         </div>
       {/if}
     </section>

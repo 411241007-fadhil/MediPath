@@ -23,15 +23,17 @@
     Layers,
     Sparkles,
     Ticket,
+    ChevronDown,
   } from '@lucide/svelte';
   import api from '../../lib/api.js';
   import { inisialDari } from '../../lib/format.js';
-  import { stackTable } from '../../lib/stack-table.js';
   import { scrollBoxTo } from '../../lib/scroll.js';
   import StatusBadge from '../../components/StatusBadge.svelte';
   import { toast, confirm } from '../../lib/toast.svelte.js';
 
   const POLL_INTERVAL_MS = 3000;
+  const POLL_INITIAL_DELAY_MS = 5000;
+  const PAGE_STEP = 15;
 
   const poliWalkInOptions = [
     {
@@ -115,6 +117,15 @@
     );
   }
 
+  function buildSignature(list) {
+    return `${list.length}:${list
+      .map(
+        (d) =>
+          `${d.id_pendaftaran}-${d.status_antrean}-${d.poli_tujuan}-${d.keluhan_awal || ''}`
+      )
+      .join('|')}`;
+  }
+
   // Render modal langsung di document.body agar posisi fixed selalu terkunci ke viewport
   function portal(node) {
     document.body.appendChild(node);
@@ -129,12 +140,16 @@
 
   let antreanList = $state([]);
   let filterPoli = $state('Semua');
+  let visibleLimit = $state(PAGE_STEP);
   let loading = $state(true);
   let refreshing = $state(false);
   let justRefreshed = $state(false);
   let tablePulse = $state(false);
   let apiError = $state('');
   let updatingId = $state(null);
+  let isDesktop = $state(
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : false
+  );
 
   let activeController = null;
   let activeIsSilent = false;
@@ -223,14 +238,14 @@
 
       if (isManualRefresh) {
         const elapsed = Date.now() - startedAt;
-        if (elapsed < 380) {
-          await new Promise((resolve) => setTimeout(resolve, 380 - elapsed));
+        if (elapsed < 340) {
+          await new Promise((resolve) => setTimeout(resolve, 340 - elapsed));
         }
         if (isDestroyed || controller.signal.aborted) return;
       }
 
       const nextData = Array.isArray(res.data) ? res.data : [];
-      const nextSignature = JSON.stringify(nextData);
+      const nextSignature = buildSignature(nextData);
 
       if (nextSignature !== lastPayloadSignature) {
         lastPayloadSignature = nextSignature;
@@ -280,13 +295,29 @@
   $effect(() => {
     isDestroyed = false;
     untrack(() => loadAntrean(false, false));
-    const stopPolling = mulaiPolling(
-      (signal) => loadAntrean(true, false, signal),
-      POLL_INTERVAL_MS
-    );
+
+    const mq = window.matchMedia('(min-width: 768px)');
+    isDesktop = mq.matches;
+    const onMqChange = (e) => {
+      isDesktop = e.matches;
+    };
+    mq.addEventListener('change', onMqChange);
+
+    let stopPolling = null;
+    const delayTimer = setTimeout(() => {
+      if (!isDestroyed) {
+        stopPolling = mulaiPolling(
+          (signal) => loadAntrean(true, false, signal),
+          POLL_INTERVAL_MS
+        );
+      }
+    }, POLL_INITIAL_DELAY_MS);
+
     return () => {
       isDestroyed = true;
-      stopPolling();
+      clearTimeout(delayTimer);
+      if (stopPolling) stopPolling();
+      mq.removeEventListener('change', onMqChange);
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
       if (tablePulseTimer) clearTimeout(tablePulseTimer);
       if (activeController) activeController.abort();
@@ -297,6 +328,7 @@
   function handleSelectFilterPoli(nextPoli) {
     if (nextPoli === filterPoli) return;
     filterPoli = nextPoli;
+    visibleLimit = PAGE_STEP;
   }
 
   function clearModalTimers() {
@@ -635,6 +667,8 @@
   const filteredList = $derived(
     filterPoli === 'Semua' ? safeList : safeList.filter((a) => a.poli_tujuan === filterPoli)
   );
+  const visibleList = $derived(filteredList.slice(0, visibleLimit));
+  const hasMore = $derived(filteredList.length > visibleLimit);
   const sedangDipanggil = $derived(safeList.find((a) => a.status_antrean === 'Dipanggil'));
 
   const selectedWalkInPasien = $derived(
@@ -661,9 +695,9 @@
   const initialsOf = (nama) => inisialDari(nama, 'P');
 </script>
 
-<div class="min-h-screen bg-clinical-grid flex flex-col">
+<div class="bg-clinical-grid flex flex-col">
   <div
-    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 gap-6 lg:gap-8"
+    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-4 lg:pb-8 gap-6 lg:gap-8"
   >
     <main id="konten-utama" tabindex="-1" class="flex-1 min-w-0 space-y-5 sm:space-y-6">
       <div class="page-head flex flex-col sm:flex-row sm:items-end justify-between gap-3.5">
@@ -674,7 +708,7 @@
             </span>
             <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
               <span class="live-dot shrink-0"></span>
-              <span>Tersinkron tiap 3 detik</span>
+              <span>Tersinkron otomatis</span>
             </span>
           </div>
           <h1 class="font-heading text-xl sm:text-2xl font-bold text-ink">Manajemen Antrean Loket</h1>
@@ -683,13 +717,13 @@
           </p>
         </div>
 
-        <div class="grid grid-cols-[auto_1fr] sm:flex sm:items-center gap-2.5 w-full sm:w-auto shrink-0">
+        <div class="flex flex-col min-[380px]:flex-row sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onclick={() => loadAntrean(false, true)}
             disabled={refreshing}
             aria-busy={refreshing}
-            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.97] shadow-2xs transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer disabled:opacity-75 disabled:cursor-wait {justRefreshed
+            class="min-h-[42px] inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.97] shadow-2xs transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer disabled:opacity-75 disabled:cursor-wait shrink-0 {justRefreshed
               ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
               : 'border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-sky-100/90 hover:border-sky-300 hover:-translate-y-0.5'}"
           >
@@ -709,7 +743,7 @@
           <button
             type="button"
             onclick={handleOpenWalkIn}
-            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
+            class="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer"
           >
             <UserPlus class="w-4 h-4 shrink-0" />
             <span>Antrean Walk-In</span>
@@ -755,7 +789,7 @@
             type="button"
             disabled={updatingId === sedangDipanggil.id_pendaftaran}
             onclick={() => handleUbahStatus(sedangDipanggil, 'Diperiksa')}
-            class="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white text-[#0D4A8C] hover:bg-sky-50 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-xs font-bold shadow-2xs shrink-0 transition-all duration-200 disabled:opacity-60"
+            class="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white text-[#0D4A8C] hover:bg-sky-50 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-xs font-bold shadow-2xs shrink-0 transition-all duration-200 disabled:opacity-60"
           >
             <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" />
             <span>Konfirmasi Masuk Ruang Poli</span>
@@ -764,7 +798,7 @@
       {/if}
 
       <!-- Filter Poliklinik dengan Ikon & Warna Berbeda -->
-      <div class="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible">
+      <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
         {#each filterTabs as tab (tab.nama)}
           {@const Icon = tab.icon}
           {@const isActive = filterPoli === tab.nama}
@@ -774,16 +808,16 @@
             type="button"
             aria-pressed={isActive}
             onclick={() => handleSelectFilterPoli(tab.nama)}
-            class="shrink-0 min-h-[40px] inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {isActive
+            class="min-h-[40px] inline-flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {isActive
               ? tab.activeClass
               : 'bg-white text-slate-700 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40'}"
           >
             <Icon
-              class="w-3.5 h-3.5 transition-colors duration-200 {isActive ? 'text-white' : tab.idleIconClass}"
+              class="w-3.5 h-3.5 shrink-0 transition-colors duration-200 {isActive ? 'text-white' : tab.idleIconClass}"
             />
-            <span>{tab.nama}</span>
+            <span class="truncate">{tab.nama}</span>
             <span
-              class="px-1.5 py-0.5 rounded-md font-mono text-[11px] tabular-nums transition-colors duration-200 {isActive
+              class="px-1.5 py-0.5 rounded-md font-mono text-[11px] tabular-nums shrink-0 transition-colors duration-200 {isActive
                 ? 'bg-white/20 text-white'
                 : 'bg-slate-100 text-slate-600'}"
             >
@@ -794,248 +828,280 @@
       </div>
 
       <div
-        class="bg-white border border-slate-200/90 rounded-2xl shadow-card overflow-hidden transition-all duration-200 {refreshing
-          ? 'opacity-70 ring-2 ring-sky-200/80'
-          : tablePulse
-            ? 'ring-2 ring-emerald-300/70'
-            : 'opacity-100'}"
+        class="bg-white border border-slate-200/90 rounded-2xl shadow-card overflow-hidden transition-shadow duration-200 {tablePulse
+          ? 'ring-2 ring-emerald-300/70'
+          : ''}"
       >
-        <!-- TAMPILAN KARTU MOBILE (< md) -->
-        <div class="md:hidden divide-y divide-slate-200/80">
-          {#if loading && safeList.length === 0}
-            {#each [1, 2, 3] as n (n)}
-              <div class="p-4 space-y-3 animate-pulse motion-reduce:animate-none">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2">
-                    <div class="h-6 w-16 bg-slate-200 rounded-lg"></div>
-                    <div class="h-6 w-24 bg-slate-100 rounded-lg"></div>
+        {#if !isDesktop}
+          <!-- TAMPILAN KARTU MOBILE (< md) -->
+          <div class="divide-y divide-slate-200/80">
+            {#if loading && safeList.length === 0}
+              {#each [1, 2, 3] as n (n)}
+                <div class="p-4 space-y-3 animate-pulse motion-reduce:animate-none">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <div class="h-6 w-16 bg-slate-200 rounded-lg"></div>
+                      <div class="h-6 w-24 bg-slate-100 rounded-lg"></div>
+                    </div>
+                    <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
                   </div>
-                  <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+                  <div class="h-16 bg-slate-100 rounded-xl"></div>
+                  <div class="h-9 bg-slate-100 rounded-xl"></div>
                 </div>
-                <div class="h-16 bg-slate-100 rounded-xl"></div>
-                <div class="h-9 bg-slate-100 rounded-xl"></div>
+              {/each}
+            {:else if visibleList.length === 0}
+              <div class="p-5">
+                <EmptyState
+                  title="Belum ada antrean"
+                  desc="Antrean untuk kategori poliklinik ini belum ada. Pasien yang mendaftar atau antrean walk-in akan muncul di sini."
+                />
               </div>
-            {/each}
-          {:else if filteredList.length === 0}
-            <div class="p-5">
-              <EmptyState
-                title="Belum ada antrean"
-                desc="Antrean untuk kategori poliklinik ini belum ada. Pasien yang mendaftar atau antrean walk-in akan muncul di sini."
-              />
-            </div>
-          {:else}
-            {#each filteredList as row (row.id_pendaftaran)}
-              {@const poliTheme = getPoliTheme(row.poli_tujuan) || poliWalkInOptions[0]}
-              {@const PoliIcon = poliTheme.icon}
-              {@const isRowUpdating = updatingId === row.id_pendaftaran}
-              <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
-                <!-- Baris 1: Nomor Antrean, Poliklinik & Status -->
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span
-                      class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {poliTheme.ticketClass}"
-                    >
-                      {row.no_antrean}
-                    </span>
-                    <span
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliTheme.pillClass}"
-                    >
-                      <PoliIcon class="w-3.5 h-3.5 shrink-0" />
-                      <span>{row.poli_tujuan}</span>
-                    </span>
-                  </div>
-                  <div class="shrink-0">
-                    <StatusBadge status={row.status_antrean} />
-                  </div>
-                </div>
-
-                <!-- Baris 2: Identitas Pasien & Keluhan Awal -->
-                <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
-                  <div>
-                    <p class="font-semibold text-sm text-ink leading-snug break-words">
-                      {row.nama_lengkap || '—'}
-                    </p>
-                    <p class="text-[11px] text-muted font-mono mt-0.5">
-                      NIK: {row.nik || '—'}
-                    </p>
-                  </div>
-
-                  <div class="pt-2 border-t border-slate-200/70 text-xs">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-muted block">
-                      Keluhan Awal
-                    </span>
-                    <p class="text-slate-700 mt-0.5 break-words leading-relaxed">
-                      {row.keluhan_awal || '—'}
-                    </p>
-                  </div>
-                </div>
-
-                <!-- Baris 3: Tindakan Loket -->
-                {#if ['Menunggu', 'Dipanggil'].includes(row.status_antrean)}
-                  <div class="grid grid-cols-[1fr_1fr_auto] gap-2">
-                    <button
-                      type="button"
-                      disabled={isRowUpdating}
-                      onclick={() => handleUbahStatus(row, 'Dipanggil')}
-                      class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 text-[#0D4A8C] border border-sky-200/90 hover:bg-[#0277BD] hover:text-white hover:border-[#0277BD] active:scale-[0.97] text-xs font-semibold transition-colors disabled:opacity-50"
-                    >
-                      <Volume2 class="w-3.5 h-3.5 shrink-0" />
-                      <span>{row.status_antrean === 'Dipanggil' ? 'Ulangi' : 'Panggil'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isRowUpdating}
-                      onclick={() => handleUbahStatus(row, 'Diperiksa')}
-                      class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-all disabled:opacity-50"
-                    >
-                      <LogIn class="w-3.5 h-3.5 shrink-0" />
-                      <span>Masuk Poli</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isRowUpdating}
-                      onclick={() => handleUbahStatus(row, 'Batal')}
-                      title="Batalkan antrean"
-                      aria-label="Batalkan antrean"
-                      class="w-9.5 min-h-[38px] rounded-xl border border-rose-200 bg-rose-50/80 text-rose-600 hover:bg-rose-600 hover:text-white hover:border-rose-600 active:scale-[0.97] inline-flex items-center justify-center transition-colors disabled:opacity-50"
-                    >
-                      <XCircle class="w-4 h-4" />
-                    </button>
-                  </div>
-                {:else if row.status_antrean === 'Selesai'}
-                  <div
-                    class="flex items-center justify-end gap-1 text-xs font-semibold text-emerald-600 pt-0.5"
-                  >
-                    <CheckCircle2 class="w-3.5 h-3.5" />
-                    <span>Tuntas</span>
-                  </div>
-                {/if}
-              </div>
-            {/each}
-          {/if}
-        </div>
-
-        <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
-        <div class="hidden md:block overflow-x-auto">
-          <table use:stackTable class="w-full text-left text-sm">
-            <thead
-              class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-muted border-b border-slate-200"
-            >
-              <tr>
-                <th class="px-4 py-3.5">No. Antrean</th>
-                <th class="px-4 py-3.5">Identitas Pasien</th>
-                <th class="px-4 py-3.5">Poli Tujuan</th>
-                <th class="px-4 py-3.5">Keluhan Awal</th>
-                <th class="px-4 py-3.5">Status</th>
-                <th class="px-4 py-3.5 text-right">Tindakan Loket</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-200/80">
-              {#if loading && safeList.length === 0}
-                {#each [1, 2, 3] as n (n)}
-                  <tr class="animate-pulse">
-                    <td class="px-4 py-4"><div class="h-6 w-16 bg-slate-200 rounded-lg"></div></td>
-                    <td class="px-4 py-4 space-y-1.5">
-                      <div class="h-4 w-36 bg-slate-200 rounded"></div>
-                      <div class="h-3 w-28 bg-slate-100 rounded"></div>
-                    </td>
-                    <td class="px-4 py-4"><div class="h-6 w-24 bg-slate-100 rounded-md"></div></td>
-                    <td class="px-4 py-4"><div class="h-4 w-44 bg-slate-100 rounded"></div></td>
-                    <td class="px-4 py-4"><div class="h-6 w-20 bg-slate-200 rounded-full"></div></td>
-                    <td class="px-4 py-4"><div class="h-8 w-28 bg-slate-100 rounded-full ml-auto"></div></td>
-                  </tr>
-                {/each}
-              {:else if filteredList.length === 0}
-                <tr>
-                  <td colspan="6" class="px-4 py-8">
-                    <EmptyState
-                      title="Belum ada antrean"
-                      desc="Antrean untuk kategori poliklinik ini belum ada. Pasien yang mendaftar atau antrean walk-in akan muncul di sini."
-                    />
-                  </td>
-                </tr>
-              {:else}
-                {#each filteredList as row (row.id_pendaftaran)}
-                  {@const poliTheme = getPoliTheme(row.poli_tujuan) || poliWalkInOptions[0]}
-                  {@const PoliIcon = poliTheme.icon}
-                  {@const isRowUpdating = updatingId === row.id_pendaftaran}
-                  <tr class="hover:bg-sky-50/35 transition-colors duration-150">
-                    <td class="px-4 py-3.5">
+            {:else}
+              {#each visibleList as row (row.id_pendaftaran)}
+                {@const poliTheme = getPoliTheme(row.poli_tujuan) || poliWalkInOptions[0]}
+                {@const PoliIcon = poliTheme.icon}
+                {@const isRowUpdating = updatingId === row.id_pendaftaran}
+                <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
+                  <!-- Baris 1: Nomor Antrean, Poliklinik & Status -->
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-1.5 min-w-0">
                       <span
-                        class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200/90 font-mono font-bold text-xs text-[#0D4A8C]"
+                        class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {poliTheme.ticketClass}"
                       >
                         {row.no_antrean}
                       </span>
-                    </td>
-                    <td class="px-4 py-3.5">
-                      <p class="font-semibold text-ink">{row.nama_lengkap}</p>
-                      <p class="text-xs text-muted font-mono">NIK: {row.nik}</p>
-                    </td>
-                    <td class="px-4 py-3.5">
                       <span
-                        class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100/90 text-slate-700"
+                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliTheme.pillClass}"
                       >
-                        <PoliIcon class="w-3.5 h-3.5 {poliIconColor(row.poli_tujuan)}" />
+                        <PoliIcon class="w-3.5 h-3.5 shrink-0" />
                         <span>{row.poli_tujuan}</span>
                       </span>
-                    </td>
-                    <td class="px-4 py-3.5 text-slate-700 max-w-xs">{row.keluhan_awal}</td>
-                    <td class="px-4 py-3.5">
+                    </div>
+                    <div class="shrink-0">
                       <StatusBadge status={row.status_antrean} />
-                    </td>
-                    <td class="px-4 py-3.5 text-right">
-                      <div class="inline-flex flex-wrap items-center justify-end gap-2">
-                        {#if ['Menunggu', 'Dipanggil'].includes(row.status_antrean)}
-                          <button
-                            type="button"
-                            disabled={isRowUpdating}
-                            onclick={() => handleUbahStatus(row, 'Dipanggil')}
-                            class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-sky-50 text-[#0D4A8C] border border-sky-200/90 hover:bg-[#0277BD] hover:text-white hover:border-[#0277BD] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-50"
-                          >
-                            <Volume2 class="w-3.5 h-3.5" />
-                            <span>{row.status_antrean === 'Dipanggil' ? 'Panggil Ulang' : 'Panggil'}</span>
-                          </button>
+                    </div>
+                  </div>
 
-                          <button
-                            type="button"
-                            disabled={isRowUpdating}
-                            onclick={() => handleUbahStatus(row, 'Diperiksa')}
-                            class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-white text-xs font-semibold shadow-xs transition-all duration-150 disabled:opacity-50"
-                          >
-                            <LogIn class="w-3.5 h-3.5" />
-                            <span>Masuk Poli</span>
-                          </button>
+                  <!-- Baris 2: Identitas Pasien & Keluhan Awal -->
+                  <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                    <div>
+                      <p class="font-semibold text-sm text-ink leading-snug break-words">
+                        {row.nama_lengkap || '—'}
+                      </p>
+                      <p class="text-[11px] text-muted font-mono mt-0.5">
+                        NIK: {row.nik || '—'}
+                      </p>
+                    </div>
 
-                          <button
-                            type="button"
-                            disabled={isRowUpdating}
-                            onclick={() => handleUbahStatus(row, 'Batal')}
-                            title="Batalkan antrean"
-                            aria-label="Batalkan antrean"
-                            class="w-9 h-9 rounded-full border border-rose-200 bg-rose-50/80 text-rose-600 hover:bg-rose-600 hover:text-white hover:border-rose-600 active:scale-[0.97] inline-flex items-center justify-center transition-all duration-150 disabled:opacity-50"
-                          >
-                            <XCircle class="w-4 h-4" />
-                          </button>
-                        {:else if row.status_antrean === 'Diperiksa'}
-                          <span class="text-xs font-medium text-indigo-600">Di Ruang Poli</span>
-                        {:else if row.status_antrean === 'Selesai'}
-                          <span class="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                            <CheckCircle2 class="w-3.5 h-3.5" />
-                            <span>Tuntas</span>
-                          </span>
-                        {:else}
-                          <span class="text-xs font-medium text-slate-400">Dibatalkan</span>
-                        {/if}
-                      </div>
+                    <div class="pt-2 border-t border-slate-200/70 text-xs">
+                      <span class="text-[10px] font-bold uppercase tracking-wider text-muted block">
+                        Keluhan Awal
+                      </span>
+                      <p class="text-slate-700 mt-0.5 break-words leading-relaxed">
+                        {row.keluhan_awal || '—'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <!-- Baris 3: Tindakan Loket -->
+                  {#if ['Menunggu', 'Dipanggil'].includes(row.status_antrean)}
+                    <div class="grid grid-cols-[1fr_1fr_auto] gap-2">
+                      <button
+                        type="button"
+                        disabled={isRowUpdating}
+                        onclick={() => handleUbahStatus(row, 'Dipanggil')}
+                        class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-sky-50 text-[#0D4A8C] border border-sky-200/90 hover:bg-[#0277BD] hover:text-white hover:border-[#0277BD] active:scale-[0.97] text-xs font-semibold transition-colors disabled:opacity-50"
+                      >
+                        <Volume2 class="w-3.5 h-3.5 shrink-0" />
+                        <span>{row.status_antrean === 'Dipanggil' ? 'Ulangi' : 'Panggil'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isRowUpdating}
+                        onclick={() => handleUbahStatus(row, 'Diperiksa')}
+                        class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-all disabled:opacity-50"
+                      >
+                        <LogIn class="w-3.5 h-3.5 shrink-0" />
+                        <span>Masuk Poli</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isRowUpdating}
+                        onclick={() => handleUbahStatus(row, 'Batal')}
+                        title="Batalkan antrean"
+                        aria-label="Batalkan antrean"
+                        class="w-9.5 min-h-[38px] rounded-xl border border-rose-200 bg-rose-50/80 text-rose-600 hover:bg-rose-600 hover:text-white hover:border-rose-600 active:scale-[0.97] inline-flex items-center justify-center transition-colors disabled:opacity-50"
+                      >
+                        <XCircle class="w-4 h-4" />
+                      </button>
+                    </div>
+                  {:else if row.status_antrean === 'Diperiksa'}
+                    <div class="flex items-center justify-end text-xs font-medium text-indigo-600 pt-0.5">
+                      <span>Sedang diperiksa di ruang poli</span>
+                    </div>
+                  {:else if row.status_antrean === 'Selesai'}
+                    <div
+                      class="flex items-center justify-end gap-1 text-xs font-semibold text-emerald-600 pt-0.5"
+                    >
+                      <CheckCircle2 class="w-3.5 h-3.5" />
+                      <span>Tuntas</span>
+                    </div>
+                  {:else}
+                    <div class="flex items-center justify-end text-xs font-medium text-slate-400 pt-0.5">
+                      <span>Dibatalkan</span>
+                    </div>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {:else}
+          <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead
+                class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-muted border-b border-slate-200"
+              >
+                <tr>
+                  <th class="px-4 py-3.5">No. Antrean</th>
+                  <th class="px-4 py-3.5">Identitas Pasien</th>
+                  <th class="px-4 py-3.5">Poli Tujuan</th>
+                  <th class="px-4 py-3.5">Keluhan Awal</th>
+                  <th class="px-4 py-3.5">Status</th>
+                  <th class="px-4 py-3.5 text-right">Tindakan Loket</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200/80">
+                {#if loading && safeList.length === 0}
+                  {#each [1, 2, 3] as n (n)}
+                    <tr class="animate-pulse motion-reduce:animate-none">
+                      <td class="px-4 py-4"><div class="h-6 w-16 bg-slate-200 rounded-lg"></div></td>
+                      <td class="px-4 py-4 space-y-1.5">
+                        <div class="h-4 w-36 bg-slate-200 rounded"></div>
+                        <div class="h-3 w-28 bg-slate-100 rounded"></div>
+                      </td>
+                      <td class="px-4 py-4"><div class="h-6 w-24 bg-slate-100 rounded-md"></div></td>
+                      <td class="px-4 py-4"><div class="h-4 w-44 bg-slate-100 rounded"></div></td>
+                      <td class="px-4 py-4"><div class="h-6 w-20 bg-slate-200 rounded-full"></div></td>
+                      <td class="px-4 py-4"><div class="h-8 w-28 bg-slate-100 rounded-full ml-auto"></div></td>
+                    </tr>
+                  {/each}
+                {:else if visibleList.length === 0}
+                  <tr>
+                    <td colspan="6" class="px-4 py-8">
+                      <EmptyState
+                        title="Belum ada antrean"
+                        desc="Antrean untuk kategori poliklinik ini belum ada. Pasien yang mendaftar atau antrean walk-in akan muncul di sini."
+                      />
                     </td>
                   </tr>
-                {/each}
-              {/if}
-            </tbody>
-          </table>
-        </div>
+                {:else}
+                  {#each visibleList as row (row.id_pendaftaran)}
+                    {@const poliTheme = getPoliTheme(row.poli_tujuan) || poliWalkInOptions[0]}
+                    {@const PoliIcon = poliTheme.icon}
+                    {@const isRowUpdating = updatingId === row.id_pendaftaran}
+                    <tr class="hover:bg-sky-50/35 transition-colors duration-150">
+                      <td class="px-4 py-3.5">
+                        <span
+                          class="px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200/90 font-mono font-bold text-xs text-[#0D4A8C]"
+                        >
+                          {row.no_antrean}
+                        </span>
+                      </td>
+                      <td class="px-4 py-3.5">
+                        <p class="font-semibold text-ink">{row.nama_lengkap}</p>
+                        <p class="text-xs text-muted font-mono">NIK: {row.nik}</p>
+                      </td>
+                      <td class="px-4 py-3.5">
+                        <span
+                          class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100/90 text-slate-700"
+                        >
+                          <PoliIcon class="w-3.5 h-3.5 {poliIconColor(row.poli_tujuan)}" />
+                          <span>{row.poli_tujuan}</span>
+                        </span>
+                      </td>
+                      <td class="px-4 py-3.5 text-slate-700 max-w-xs">{row.keluhan_awal}</td>
+                      <td class="px-4 py-3.5">
+                        <StatusBadge status={row.status_antrean} />
+                      </td>
+                      <td class="px-4 py-3.5 text-right">
+                        <div class="inline-flex flex-wrap items-center justify-end gap-2">
+                          {#if ['Menunggu', 'Dipanggil'].includes(row.status_antrean)}
+                            <button
+                              type="button"
+                              disabled={isRowUpdating}
+                              onclick={() => handleUbahStatus(row, 'Dipanggil')}
+                              class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-sky-50 text-[#0D4A8C] border border-sky-200/90 hover:bg-[#0277BD] hover:text-white hover:border-[#0277BD] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-50"
+                            >
+                              <Volume2 class="w-3.5 h-3.5" />
+                              <span>{row.status_antrean === 'Dipanggil' ? 'Panggil Ulang' : 'Panggil'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRowUpdating}
+                              onclick={() => handleUbahStatus(row, 'Diperiksa')}
+                              class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-white text-xs font-semibold shadow-xs transition-all duration-150 disabled:opacity-50"
+                            >
+                              <LogIn class="w-3.5 h-3.5" />
+                              <span>Masuk Poli</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isRowUpdating}
+                              onclick={() => handleUbahStatus(row, 'Batal')}
+                              title="Batalkan antrean"
+                              aria-label="Batalkan antrean"
+                              class="w-9 h-9 rounded-full border border-rose-200 bg-rose-50/80 text-rose-600 hover:bg-rose-600 hover:text-white hover:border-rose-600 active:scale-[0.97] inline-flex items-center justify-center transition-all duration-150 disabled:opacity-50"
+                            >
+                              <XCircle class="w-4 h-4" />
+                            </button>
+                          {:else if row.status_antrean === 'Diperiksa'}
+                            <span class="text-xs font-medium text-indigo-600">Di Ruang Poli</span>
+                          {:else if row.status_antrean === 'Selesai'}
+                            <span class="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
+                              <CheckCircle2 class="w-3.5 h-3.5" />
+                              <span>Tuntas</span>
+                            </span>
+                          {:else}
+                            <span class="text-xs font-medium text-slate-400">Dibatalkan</span>
+                          {/if}
+                        </div>
+                      </td>
+                    </tr>
+                  {/each}
+                {/if}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+
+        {#if filteredList.length > 0}
+          <div
+            class="px-4 sm:px-5 py-3 bg-sky-50/60 border-t border-sky-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600"
+          >
+            <span>
+              Menampilkan <strong class="font-mono text-[#072448]">{visibleList.length}</strong> dari
+              <strong class="font-mono text-[#072448]">{filteredList.length}</strong> antrean
+            </span>
+
+            {#if hasMore}
+              <button
+                type="button"
+                onclick={() => {
+                  visibleLimit += PAGE_STEP;
+                }}
+                class="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200 bg-white hover:bg-sky-50 font-semibold text-[#0D4A8C] transition-colors"
+              >
+                <span>Muat Lebih Banyak ({filteredList.length - visibleList.length} lagi)</span>
+                <ChevronDown class="w-3.5 h-3.5" />
+              </button>
+            {/if}
+          </div>
+        {/if}
       </div>
     </main>
   </div>
@@ -1371,8 +1437,8 @@
 <style>
   @keyframes bannerSlideIn {
     from {
-      opacity: 0;
-      transform: translateY(-6px);
+      opacity: 1;
+      transform: translateY(-4px);
     }
     to {
       opacity: 1;

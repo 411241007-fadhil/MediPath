@@ -16,14 +16,16 @@
     Heart,
     Layers,
     Loader2,
+    ChevronDown,
   } from '@lucide/svelte';
   import api from '../../lib/api.js';
   import { mulaiPolling } from '../../lib/polling.js';
-  import { stackTable } from '../../lib/stack-table.js';
   import StatusBadge from '../../components/StatusBadge.svelte';
   import { toast } from '../../lib/toast.svelte.js';
 
   const POLL_INTERVAL_MS = 3000;
+  const POLL_INITIAL_DELAY_MS = 5000;
+  const PAGE_STEP = 15;
 
   const POLI_STYLES = {
     'Poli Umum': {
@@ -74,14 +76,27 @@
     );
   }
 
+  function buildSignature(list) {
+    return `${list.length}:${list
+      .map(
+        (d) =>
+          `${d.id_pendaftaran}-${d.status_antrean}-${d.poli_tujuan}-${d.keluhan_awal || ''}`
+      )
+      .join('|')}`;
+  }
+
   let kunjunganList = $state([]);
   let searchTerm = $state('');
   let poliFilter = $state('Semua');
+  let visibleLimit = $state(PAGE_STEP);
   let loading = $state(true);
   let refreshing = $state(false);
   let justRefreshed = $state(false);
   let tablePulse = $state(false);
   let apiError = $state('');
+  let isDesktop = $state(
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : false
+  );
 
   let editingId = $state(null);
   let keluhanDraft = $state('');
@@ -141,14 +156,14 @@
 
       if (isManualRefresh) {
         const elapsed = Date.now() - startedAt;
-        if (elapsed < 380) {
-          await new Promise((resolve) => setTimeout(resolve, 380 - elapsed));
+        if (elapsed < 340) {
+          await new Promise((resolve) => setTimeout(resolve, 340 - elapsed));
         }
         if (isDestroyed || controller.signal.aborted) return;
       }
 
       const nextData = Array.isArray(res.data) ? res.data : [];
-      const nextSignature = JSON.stringify(nextData);
+      const nextSignature = buildSignature(nextData);
 
       if (nextSignature !== lastPayloadSignature) {
         lastPayloadSignature = nextSignature;
@@ -199,19 +214,45 @@
     isDestroyed = false;
     untrack(() => loadDataKunjungan(false, false));
 
-    const hentikanPolling = mulaiPolling(async (signal) => {
-      if (editingId || savingKeluhan) return;
-      await loadDataKunjungan(true, false, signal);
-    }, POLL_INTERVAL_MS);
+    const mq = window.matchMedia('(min-width: 768px)');
+    isDesktop = mq.matches;
+    const onMqChange = (e) => {
+      isDesktop = e.matches;
+    };
+    mq.addEventListener('change', onMqChange);
+
+    let hentikanPolling = null;
+    const delayTimer = setTimeout(() => {
+      if (!isDestroyed) {
+        hentikanPolling = mulaiPolling(async (signal) => {
+          if (editingId || savingKeluhan) return;
+          await loadDataKunjungan(true, false, signal);
+        }, POLL_INTERVAL_MS);
+      }
+    }, POLL_INITIAL_DELAY_MS);
 
     return () => {
       isDestroyed = true;
-      hentikanPolling();
+      clearTimeout(delayTimer);
+      if (hentikanPolling) hentikanPolling();
+      mq.removeEventListener('change', onMqChange);
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
       if (tablePulseTimer) clearTimeout(tablePulseTimer);
       if (activeController) activeController.abort();
     };
   });
+
+  function handleSelectPoli(key) {
+    if (poliFilter === key) return;
+    poliFilter = key;
+    visibleLimit = PAGE_STEP;
+  }
+
+  function handleResetFilters() {
+    searchTerm = '';
+    poliFilter = 'Semua';
+    visibleLimit = PAGE_STEP;
+  }
 
   function handleStartEdit(row) {
     if (savingKeluhan || saveKeluhanLock) return;
@@ -246,7 +287,7 @@
           ? { ...item, keluhan_awal: trimmedKeluhan }
           : item
       );
-      lastPayloadSignature = JSON.stringify(kunjunganList);
+      lastPayloadSignature = buildSignature(kunjunganList);
       editingId = null;
       keluhanDraft = '';
 
@@ -353,6 +394,9 @@
     return result;
   });
 
+  const visibleList = $derived(filteredList.slice(0, visibleLimit));
+  const hasMore = $derived(filteredList.length > visibleLimit);
+
   function autofocus(node) {
     requestAnimationFrame(() => {
       node.focus({ preventScroll: true });
@@ -366,12 +410,12 @@
   }
 </script>
 
-<div class="min-h-screen bg-clinical-grid flex flex-col">
+<div class="bg-clinical-grid flex flex-col">
   <div
-    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 gap-6"
+    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-4 lg:pb-8 gap-6"
   >
     <main id="konten-utama" tabindex="-1" class="flex-1 min-w-0 space-y-5 sm:space-y-6">
-      <!-- Header Halaman (Palet Azure Medical) -->
+      <!-- Header Halaman -->
       <div class="page-head flex flex-col sm:flex-row sm:items-end justify-between gap-3.5 sm:gap-4">
         <div class="space-y-1 min-w-0">
           <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -380,7 +424,7 @@
             </span>
             <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
               <span class="live-dot shrink-0"></span>
-              <span>Tersinkron tiap 3 detik</span>
+              <span>Tersinkron otomatis</span>
             </span>
           </div>
           <h1 class="font-heading text-xl sm:text-2xl font-bold text-[#072448]">
@@ -396,7 +440,7 @@
           onclick={() => loadDataKunjungan(false, true)}
           disabled={refreshing}
           aria-busy={refreshing}
-          class="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.97] shadow-2xs shrink-0 transition-[transform,background-color,border-color,color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2 {justRefreshed
+          class="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.97] shadow-2xs shrink-0 transition-[transform,background-color,border-color,color] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2 {justRefreshed
             ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
             : 'border-sky-200/90 bg-sky-50/75 hover:bg-sky-100/80 hover:border-sky-300 hover:-translate-y-0.5 text-[#0D4A8C]'}"
         >
@@ -406,7 +450,7 @@
           {:else}
             <RefreshCw
               class="w-4 h-4 text-[#0D4A8C] shrink-0 {refreshing
-                ? 'animate-spin'
+                ? 'animate-spin motion-reduce:animate-none'
                 : ''}"
             />
             <span>{refreshing ? 'Menyegarkan...' : 'Segarkan Data'}</span>
@@ -431,7 +475,7 @@
         <div
           role="group"
           aria-label="Filter poliklinik kunjungan"
-          class="flex items-center gap-1 p-1 rounded-xl bg-sky-50/85 border border-sky-200/80 overflow-x-auto max-w-full"
+          class="grid grid-cols-2 sm:inline-flex items-center gap-1.5 p-1 rounded-xl bg-sky-50/85 border border-sky-200/80 w-full lg:w-auto"
         >
           {#each poliTabs as tab (tab.key)}
             {@const Icon = tab.icon}
@@ -439,15 +483,15 @@
             <button
               type="button"
               aria-pressed={active}
-              onclick={() => (poliFilter = tab.key)}
-              class="shrink-0 min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] {active
+              onclick={() => handleSelectPoli(tab.key)}
+              class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] {active
                 ? tab.activeClass
                 : 'text-slate-600 hover:text-[#072448]'}"
             >
-              <Icon class="w-3.5 h-3.5 {active ? 'text-white' : tab.idleClass}" />
-              <span>{tab.label}</span>
+              <Icon class="w-3.5 h-3.5 shrink-0 {active ? 'text-white' : tab.idleClass}" />
+              <span class="truncate">{tab.label}</span>
               <span
-                class="font-mono text-[11px] tabular-nums {active ? 'text-white/85' : 'opacity-75'}"
+                class="font-mono text-[11px] tabular-nums shrink-0 {active ? 'text-white/85' : 'opacity-75'}"
               >
                 ({tab.count})
               </span>
@@ -455,7 +499,7 @@
           {/each}
         </div>
 
-        <div class="flex flex-1 items-center gap-2 lg:max-w-md">
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-1 lg:max-w-md">
           <div class="relative flex-1 min-w-0">
             <Search
               class="w-4 h-4 text-[#0D4A8C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -464,13 +508,19 @@
               type="text"
               aria-label="Cari data kunjungan"
               bind:value={searchTerm}
-              placeholder="Cari nama, 16 digit NIK, nomor antrean, keluhan..."
+              oninput={() => {
+                visibleLimit = PAGE_STEP;
+              }}
+              placeholder="Cari nama, NIK, no. antrean, keluhan..."
               class="w-full min-h-[42px] pl-10 pr-8 py-2 rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white text-base sm:text-sm text-[#072448] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 focus:border-[#0D4A8C] transition-colors"
             />
             {#if searchTerm}
               <button
                 type="button"
-                onclick={() => (searchTerm = '')}
+                onclick={() => {
+                  searchTerm = '';
+                  visibleLimit = PAGE_STEP;
+                }}
                 aria-label="Hapus pencarian"
                 class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
               >
@@ -482,14 +532,11 @@
           {#if searchTerm || poliFilter !== 'Semua'}
             <button
               type="button"
-              onclick={() => {
-                searchTerm = '';
-                poliFilter = 'Semua';
-              }}
-              class="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50/85 text-xs font-semibold text-amber-800 hover:bg-amber-100 active:scale-[0.98] transition-[transform,background-color] shrink-0"
+              onclick={handleResetFilters}
+              class="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-200 bg-amber-50/85 text-xs font-semibold text-amber-800 hover:bg-amber-100 active:scale-[0.98] transition-[transform,background-color] shrink-0"
             >
               <RotateCcw class="w-3.5 h-3.5 text-amber-600" />
-              <span>Reset</span>
+              <span>Reset Filter</span>
             </button>
           {/if}
         </div>
@@ -497,135 +544,135 @@
 
       <!-- Kontainer Data Kunjungan & Keluhan -->
       <div
-        class="bg-white border border-sky-200/80 rounded-3xl shadow-card overflow-hidden transition-opacity duration-200 {refreshing
-          ? 'opacity-70 ring-2 ring-sky-200/80'
-          : tablePulse
-            ? 'ring-2 ring-emerald-300/70'
-            : 'opacity-100'}"
+        class="bg-white border border-sky-200/80 rounded-3xl shadow-card overflow-hidden transition-shadow duration-200 {tablePulse
+          ? 'ring-2 ring-emerald-300/70'
+          : ''}"
       >
-        <!-- TAMPILAN KARTU MOBILE (< md) -->
-        <div class="md:hidden divide-y divide-slate-200/80">
-          {#if loading && safeList.length === 0}
-            {#each [1, 2, 3] as n (n)}
-              <div class="p-4 space-y-3 animate-pulse">
-                <div class="flex items-center justify-between">
-                  <div class="h-6 w-24 bg-slate-200 rounded-lg"></div>
-                  <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+        {#if !isDesktop}
+          <!-- TAMPILAN KARTU MOBILE (< md) -->
+          <div class="divide-y divide-slate-200/80">
+            {#if loading && safeList.length === 0}
+              {#each [1, 2, 3] as n (n)}
+                <div class="p-4 space-y-3 animate-pulse motion-reduce:animate-none">
+                  <div class="flex items-center justify-between">
+                    <div class="h-6 w-24 bg-slate-200 rounded-lg"></div>
+                    <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+                  </div>
+                  <div class="space-y-1.5">
+                    <div class="h-4 w-44 bg-slate-200 rounded"></div>
+                    <div class="h-3 w-36 bg-slate-100 rounded"></div>
+                  </div>
+                  <div class="h-16 bg-slate-100 rounded-2xl"></div>
                 </div>
-                <div class="space-y-1.5">
-                  <div class="h-4 w-44 bg-slate-200 rounded"></div>
-                  <div class="h-3 w-36 bg-slate-100 rounded"></div>
-                </div>
-                <div class="h-16 bg-slate-100 rounded-2xl"></div>
+              {/each}
+            {:else if visibleList.length === 0}
+              <div class="p-5">
+                <EmptyState
+                  title="Data pasien tidak ditemukan"
+                  desc="Data kunjungan pasien tidak ditemukan. Coba kata kunci lain atau hapus filter pencarian."
+                />
               </div>
-            {/each}
-          {:else if filteredList.length === 0}
-            <div class="p-5">
-              <EmptyState
-                title="Data pasien tidak ditemukan"
-                desc="Data kunjungan pasien tidak ditemukan. Coba kata kunci lain atau hapus filter pencarian."
-              />
-            </div>
-          {:else}
-            {#each filteredList as entry (entry.raw.id_pendaftaran)}
-              {@const row = entry.raw}
-              {@const isEditing = editingId === row.id_pendaftaran}
-              {@const pStyle = getPoliStyle(row.poli_tujuan)}
-              {@const PoliIcon = pStyle.icon}
-              <div class="p-4 space-y-3 hover:bg-sky-50/40 transition-colors">
-                <!-- Baris 1: Nomor Antrean + Tanggal & Status -->
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span
-                      class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {pStyle.ticket}"
-                    >
-                      {row.no_antrean}
-                    </span>
-                    <span class="text-xs font-mono text-muted truncate">
-                      {entry.tanggalLabel}
-                    </span>
+            {:else}
+              {#each visibleList as entry (entry.raw.id_pendaftaran)}
+                {@const row = entry.raw}
+                {@const isEditing = editingId === row.id_pendaftaran}
+                {@const pStyle = getPoliStyle(row.poli_tujuan)}
+                {@const PoliIcon = pStyle.icon}
+                <div class="p-4 space-y-3 hover:bg-sky-50/40 transition-colors">
+                  <!-- Baris 1: Nomor Antrean + Tanggal & Status -->
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span
+                        class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {pStyle.ticket}"
+                      >
+                        {row.no_antrean}
+                      </span>
+                      <span class="text-xs font-mono text-muted truncate">
+                        {entry.tanggalLabel}
+                      </span>
+                    </div>
+                    <div class="shrink-0">
+                      <StatusBadge status={row.status_antrean} />
+                    </div>
                   </div>
-                  <div class="shrink-0">
-                    <StatusBadge status={row.status_antrean} />
-                  </div>
-                </div>
 
-                <!-- Baris 2: Identitas Pasien -->
-                <div class="space-y-1 min-w-0">
-                  <p class="font-heading font-bold text-sm text-[#072448] leading-snug break-words">
-                    {row.nama_lengkap || '—'}
-                  </p>
-                  <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
-                    <span class="font-mono">NIK: {row.nik || '—'}</span>
-                    {#if row.no_hp}
-                      <span class="font-mono">HP: {row.no_hp}</span>
+                  <!-- Baris 2: Identitas Pasien -->
+                  <div class="space-y-1 min-w-0">
+                    <p class="font-heading font-bold text-sm text-[#072448] leading-snug break-words">
+                      {row.nama_lengkap || '—'}
+                    </p>
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
+                      <span class="font-mono">NIK: {row.nik || '—'}</span>
+                      {#if row.no_hp}
+                        <span class="font-mono">HP: {row.no_hp}</span>
+                      {/if}
+                    </div>
+                  </div>
+
+                  <!-- Baris 3: Poliklinik & Keluhan Awal -->
+                  <div class="rounded-2xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Keluhan Awal
+                      </span>
+                      <span
+                        class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 {pStyle.pill}"
+                      >
+                        <PoliIcon class="w-3 h-3" />
+                        <span>{row.poli_tujuan}</span>
+                      </span>
+                    </div>
+
+                    {#if isEditing}
+                      <textarea
+                        rows="3"
+                        use:autofocus
+                        disabled={savingKeluhan}
+                        aria-label="Ubah keluhan awal"
+                        bind:value={keluhanDraft}
+                        onkeydown={(e) => {
+                          if (e.key === 'Escape') handleCancelEdit();
+                          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                            handleSaveKeluhan(row.id_pendaftaran);
+                          }
+                        }}
+                        class="w-full px-3 py-2 rounded-xl border border-[#0D4A8C] bg-white text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 disabled:opacity-60"
+                      ></textarea>
+                    {:else}
+                      <p class="text-xs text-slate-700 leading-relaxed break-words">
+                        {row.keluhan_awal || '—'}
+                      </p>
                     {/if}
                   </div>
-                </div>
 
-                <!-- Baris 3: Poliklinik & Keluhan Awal -->
-                <div class="rounded-2xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                      Keluhan Awal
-                    </span>
-                    <span
-                      class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 {pStyle.pill}"
-                    >
-                      <PoliIcon class="w-3 h-3" />
-                      <span>{row.poli_tujuan}</span>
-                    </span>
-                  </div>
-
+                  <!-- Baris 4: Aksi Ubah / Simpan Keluhan -->
                   {#if isEditing}
-                    <textarea
-                      rows="3"
-                      use:autofocus
-                      disabled={savingKeluhan}
-                      aria-label="Ubah keluhan awal"
-                      bind:value={keluhanDraft}
-                      onkeydown={(e) => {
-                        if (e.key === 'Escape') handleCancelEdit();
-                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                          handleSaveKeluhan(row.id_pendaftaran);
-                        }
-                      }}
-                      class="w-full px-3 py-2 rounded-xl border border-[#0D4A8C] bg-white text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 disabled:opacity-60"
-                    ></textarea>
-                  {:else}
-                    <p class="text-xs text-slate-700 leading-relaxed break-words">
-                      {row.keluhan_awal || '—'}
-                    </p>
-                  {/if}
-                </div>
-
-                <!-- Baris 4: Aksi Ubah / Simpan Keluhan -->
-                <div class="flex items-center justify-end gap-2">
-                  {#if isEditing}
-                    <button
-                      type="button"
-                      disabled={savingKeluhan}
-                      onclick={handleCancelEdit}
-                      aria-label="Batal ubah keluhan"
-                      class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/75 text-rose-600 hover:bg-rose-100 active:scale-[0.97] text-xs font-semibold transition-[transform,background-color] disabled:opacity-50"
-                    >
-                      <X class="w-3.5 h-3.5" />
-                      <span>Batal</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={savingKeluhan}
-                      onclick={() => handleSaveKeluhan(row.id_pendaftaran)}
-                      class="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-[transform,opacity] disabled:opacity-60"
-                    >
-                      {#if savingKeluhan}
-                        <Loader2 class="w-3.5 h-3.5 animate-spin" />
-                        <span>Menyimpan...</span>
-                      {:else}
-                        <Check class="w-3.5 h-3.5" />
-                        <span>Simpan Keluhan</span>
-                      {/if}
-                    </button>
+                    <div class="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={savingKeluhan}
+                        onclick={handleCancelEdit}
+                        aria-label="Batal ubah keluhan"
+                        class="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50/75 text-rose-600 hover:bg-rose-100 active:scale-[0.97] text-xs font-semibold transition-[transform,background-color] disabled:opacity-50"
+                      >
+                        <X class="w-3.5 h-3.5" />
+                        <span>Batal</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingKeluhan}
+                        onclick={() => handleSaveKeluhan(row.id_pendaftaran)}
+                        class="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-[transform,opacity] disabled:opacity-60"
+                      >
+                        {#if savingKeluhan}
+                          <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                          <span>Menyimpan...</span>
+                        {:else}
+                          <Check class="w-3.5 h-3.5" />
+                          <span>Simpan</span>
+                        {/if}
+                      </button>
+                    </div>
                   {:else}
                     <button
                       type="button"
@@ -638,164 +685,177 @@
                     </button>
                   {/if}
                 </div>
-              </div>
-            {/each}
-          {/if}
-        </div>
-
-        <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
-        <div class="hidden md:block overflow-x-auto">
-          <table use:stackTable class="w-full text-left text-sm">
-            <thead
-              class="bg-gradient-to-r from-sky-50/90 via-slate-50/90 to-sky-50/75 text-[11px] font-bold uppercase tracking-wider text-[#072448]/80 border-b border-sky-200/80"
-            >
-              <tr>
-                <th class="px-5 py-3.5">Antrean & Tgl</th>
-                <th class="px-5 py-3.5">Identitas Pasien</th>
-                <th class="px-5 py-3.5">Poliklinik</th>
-                <th class="px-5 py-3.5">Keluhan Awal Kunjungan</th>
-                <th class="px-5 py-3.5">Status</th>
-                <th class="px-5 py-3.5 text-right">Ubah Keluhan</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-200/80">
-              {#if loading && safeList.length === 0}
-                {#each [1, 2, 3] as n (n)}
-                  <tr class="animate-pulse">
-                    <td class="px-5 py-4"><div class="h-6 w-16 bg-slate-200 rounded-lg"></div></td>
-                    <td class="px-5 py-4 space-y-1.5">
-                      <div class="h-4 w-36 bg-slate-200 rounded"></div>
-                      <div class="h-3 w-28 bg-slate-100 rounded"></div>
-                    </td>
-                    <td class="px-5 py-4"><div class="h-6 w-24 bg-slate-100 rounded-md"></div></td>
-                    <td class="px-5 py-4"><div class="h-4 w-48 bg-slate-100 rounded"></div></td>
-                    <td class="px-5 py-4"><div class="h-6 w-20 bg-slate-200 rounded-full"></div></td>
-                    <td class="px-5 py-4"><div class="h-8 w-28 bg-slate-100 rounded-lg ml-auto"></div></td>
-                  </tr>
-                {/each}
-              {:else if filteredList.length === 0}
+              {/each}
+            {/if}
+          </div>
+        {:else}
+          <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead
+                class="bg-gradient-to-r from-sky-50/90 via-slate-50/90 to-sky-50/75 text-[11px] font-bold uppercase tracking-wider text-[#072448]/80 border-b border-sky-200/80"
+              >
                 <tr>
-                  <td colspan="6" class="px-5 py-8">
-                    <EmptyState
-                      title="Data pasien tidak ditemukan"
-                      desc="Data kunjungan pasien tidak ditemukan. Coba kata kunci lain atau hapus filter pencarian."
-                    />
-                  </td>
+                  <th class="px-5 py-3.5">Antrean & Tgl</th>
+                  <th class="px-5 py-3.5">Identitas Pasien</th>
+                  <th class="px-5 py-3.5">Poliklinik</th>
+                  <th class="px-5 py-3.5">Keluhan Awal Kunjungan</th>
+                  <th class="px-5 py-3.5">Status</th>
+                  <th class="px-5 py-3.5 text-right">Ubah Keluhan</th>
                 </tr>
-              {:else}
-                {#each filteredList as entry (entry.raw.id_pendaftaran)}
-                  {@const row = entry.raw}
-                  {@const isEditing = editingId === row.id_pendaftaran}
-                  {@const pStyle = getPoliStyle(row.poli_tujuan)}
-                  {@const PoliIcon = pStyle.icon}
-                  <tr class="hover:bg-sky-50/45 transition-colors">
-                    <td class="px-5 py-3.5 whitespace-nowrap">
-                      <span
-                        class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs {pStyle.ticket}"
-                      >
-                        {row.no_antrean}
-                      </span>
-                      <p class="text-[11px] font-mono text-muted mt-1">
-                        {entry.tanggalLabel}
-                      </p>
-                    </td>
-
-                    <td class="px-5 py-3.5">
-                      <p class="font-semibold text-[#072448]">{row.nama_lengkap || '—'}</p>
-                      <p class="text-xs font-mono text-muted">NIK: {row.nik || '—'}</p>
-                      {#if row.no_hp}
-                        <p class="text-[11px] text-muted">HP: {row.no_hp}</p>
-                      {/if}
-                    </td>
-
-                    <td class="px-5 py-3.5 whitespace-nowrap">
-                      <span
-                        class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg border {pStyle.pill}"
-                      >
-                        <PoliIcon class="w-3.5 h-3.5" />
-                        <span>{row.poli_tujuan}</span>
-                      </span>
-                    </td>
-
-                    <td class="px-5 py-3.5 sm:max-w-sm">
-                      {#if isEditing}
-                        <textarea
-                          rows="2"
-                          use:autofocus
-                          disabled={savingKeluhan}
-                          aria-label="Ubah keluhan awal"
-                          bind:value={keluhanDraft}
-                          onkeydown={(e) => {
-                            if (e.key === 'Escape') handleCancelEdit();
-                            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                              handleSaveKeluhan(row.id_pendaftaran);
-                            }
-                          }}
-                          class="w-full px-3 py-2 rounded-xl border border-[#0D4A8C] text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 disabled:opacity-60"
-                        ></textarea>
-                      {:else}
-                        <p class="text-slate-700">{row.keluhan_awal || '—'}</p>
-                      {/if}
-                    </td>
-
-                    <td class="px-5 py-3.5">
-                      <StatusBadge status={row.status_antrean} />
-                    </td>
-
-                    <td class="px-5 py-3.5 text-right whitespace-nowrap">
-                      {#if isEditing}
-                        <div class="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={savingKeluhan}
-                            onclick={() => handleSaveKeluhan(row.id_pendaftaran)}
-                            class="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-[transform,opacity] disabled:opacity-60"
-                          >
-                            {#if savingKeluhan}
-                              <Loader2 class="w-3.5 h-3.5 animate-spin" />
-                              <span>Menyimpan...</span>
-                            {:else}
-                              <Check class="w-3.5 h-3.5" />
-                              <span>Simpan</span>
-                            {/if}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={savingKeluhan}
-                            onclick={handleCancelEdit}
-                            aria-label="Batal ubah keluhan"
-                            class="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-rose-200 bg-rose-50/75 text-rose-600 hover:bg-rose-100 active:scale-[0.97] transition-[transform,background-color] disabled:opacity-50"
-                          >
-                            <X class="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      {:else}
-                        <button
-                          type="button"
-                          disabled={savingKeluhan}
-                          onclick={() => handleStartEdit(row)}
-                          class="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/70 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] text-[#0D4A8C] hover:text-white active:scale-[0.97] text-xs font-semibold transition-colors disabled:opacity-50"
-                        >
-                          <Edit3 class="w-3.5 h-3.5" />
-                          <span>Ubah Keluhan</span>
-                        </button>
-                      {/if}
+              </thead>
+              <tbody class="divide-y divide-slate-200/80">
+                {#if loading && safeList.length === 0}
+                  {#each [1, 2, 3] as n (n)}
+                    <tr class="animate-pulse motion-reduce:animate-none">
+                      <td class="px-5 py-4"><div class="h-6 w-16 bg-slate-200 rounded-lg"></div></td>
+                      <td class="px-5 py-4 space-y-1.5">
+                        <div class="h-4 w-36 bg-slate-200 rounded"></div>
+                        <div class="h-3 w-28 bg-slate-100 rounded"></div>
+                      </td>
+                      <td class="px-5 py-4"><div class="h-6 w-24 bg-slate-100 rounded-md"></div></td>
+                      <td class="px-5 py-4"><div class="h-4 w-48 bg-slate-100 rounded"></div></td>
+                      <td class="px-5 py-4"><div class="h-6 w-20 bg-slate-200 rounded-full"></div></td>
+                      <td class="px-5 py-4"><div class="h-8 w-28 bg-slate-100 rounded-lg ml-auto"></div></td>
+                    </tr>
+                  {/each}
+                {:else if visibleList.length === 0}
+                  <tr>
+                    <td colspan="6" class="px-5 py-8">
+                      <EmptyState
+                        title="Data pasien tidak ditemukan"
+                        desc="Data kunjungan pasien tidak ditemukan. Coba kata kunci lain atau hapus filter pencarian."
+                      />
                     </td>
                   </tr>
-                {/each}
-              {/if}
-            </tbody>
-          </table>
-        </div>
+                {:else}
+                  {#each visibleList as entry (entry.raw.id_pendaftaran)}
+                    {@const row = entry.raw}
+                    {@const isEditing = editingId === row.id_pendaftaran}
+                    {@const pStyle = getPoliStyle(row.poli_tujuan)}
+                    {@const PoliIcon = pStyle.icon}
+                    <tr class="hover:bg-sky-50/45 transition-colors">
+                      <td class="px-5 py-3.5 whitespace-nowrap">
+                        <span
+                          class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs {pStyle.ticket}"
+                        >
+                          {row.no_antrean}
+                        </span>
+                        <p class="text-[11px] font-mono text-muted mt-1">
+                          {entry.tanggalLabel}
+                        </p>
+                      </td>
+
+                      <td class="px-5 py-3.5">
+                        <p class="font-semibold text-[#072448]">{row.nama_lengkap || '—'}</p>
+                        <p class="text-xs font-mono text-muted">NIK: {row.nik || '—'}</p>
+                        {#if row.no_hp}
+                          <p class="text-[11px] text-muted">HP: {row.no_hp}</p>
+                        {/if}
+                      </td>
+
+                      <td class="px-5 py-3.5 whitespace-nowrap">
+                        <span
+                          class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-lg border {pStyle.pill}"
+                        >
+                          <PoliIcon class="w-3.5 h-3.5" />
+                          <span>{row.poli_tujuan}</span>
+                        </span>
+                      </td>
+
+                      <td class="px-5 py-3.5 sm:max-w-sm">
+                        {#if isEditing}
+                          <textarea
+                            rows="2"
+                            use:autofocus
+                            disabled={savingKeluhan}
+                            aria-label="Ubah keluhan awal"
+                            bind:value={keluhanDraft}
+                            onkeydown={(e) => {
+                              if (e.key === 'Escape') handleCancelEdit();
+                              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                                handleSaveKeluhan(row.id_pendaftaran);
+                              }
+                            }}
+                            class="w-full px-3 py-2 rounded-xl border border-[#0D4A8C] text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/20 disabled:opacity-60"
+                          ></textarea>
+                        {:else}
+                          <p class="text-slate-700">{row.keluhan_awal || '—'}</p>
+                        {/if}
+                      </td>
+
+                      <td class="px-5 py-3.5">
+                        <StatusBadge status={row.status_antrean} />
+                      </td>
+
+                      <td class="px-5 py-3.5 text-right whitespace-nowrap">
+                        {#if isEditing}
+                          <div class="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={savingKeluhan}
+                              onclick={() => handleSaveKeluhan(row.id_pendaftaran)}
+                              class="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0D4A8C] active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-[transform,opacity] disabled:opacity-60"
+                            >
+                              {#if savingKeluhan}
+                                <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                                <span>Menyimpan...</span>
+                              {:else}
+                                <Check class="w-3.5 h-3.5" />
+                                <span>Simpan</span>
+                              {/if}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingKeluhan}
+                              onclick={handleCancelEdit}
+                              aria-label="Batal ubah keluhan"
+                              class="min-h-[36px] px-2.5 py-1.5 rounded-xl border border-rose-200 bg-rose-50/75 text-rose-600 hover:bg-rose-100 active:scale-[0.97] transition-[transform,background-color] disabled:opacity-50"
+                            >
+                              <X class="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        {:else}
+                          <button
+                            type="button"
+                            disabled={savingKeluhan}
+                            onclick={() => handleStartEdit(row)}
+                            class="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/70 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] text-[#0D4A8C] hover:text-white active:scale-[0.97] text-xs font-semibold transition-colors disabled:opacity-50"
+                          >
+                            <Edit3 class="w-3.5 h-3.5" />
+                            <span>Ubah Keluhan</span>
+                          </button>
+                        {/if}
+                      </td>
+                    </tr>
+                  {/each}
+                {/if}
+              </tbody>
+            </table>
+          </div>
+        {/if}
 
         {#if filteredList.length > 0}
           <div
-            class="px-4 sm:px-5 py-3 bg-sky-50/60 border-t border-sky-100 flex items-center justify-between text-xs text-slate-600"
+            class="px-4 sm:px-5 py-3 bg-sky-50/60 border-t border-sky-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600"
           >
             <span>
-              Menampilkan <strong class="font-mono text-[#072448]">{filteredList.length}</strong> dari
-              <strong class="font-mono text-[#072448]">{safeList.length}</strong> data kunjungan
+              Menampilkan <strong class="font-mono text-[#072448]">{visibleList.length}</strong> dari
+              <strong class="font-mono text-[#072448]">{filteredList.length}</strong> data kunjungan
             </span>
+
+            {#if hasMore}
+              <button
+                type="button"
+                onclick={() => {
+                  visibleLimit += PAGE_STEP;
+                }}
+                class="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200 bg-white hover:bg-sky-50 font-semibold text-[#0D4A8C] transition-colors"
+              >
+                <span>Muat Lebih Banyak ({filteredList.length - visibleList.length} lagi)</span>
+                <ChevronDown class="w-3.5 h-3.5" />
+              </button>
+            {/if}
           </div>
         {/if}
       </div>

@@ -22,12 +22,12 @@
   } from '@lucide/svelte';
   import api from '../../lib/api.js';
   import { mulaiPolling } from '../../lib/polling.js';
-  import { stackTable } from '../../lib/stack-table.js';
   import StatusBadge from '../../components/StatusBadge.svelte';
   import { toast } from '../../lib/toast.svelte.js';
   import { link } from '../../lib/router.svelte.js';
 
   const POLL_INTERVAL_MS = 3000;
+  const POLL_INITIAL_DELAY_MS = 5000;
 
   const poliConfig = [
     {
@@ -88,6 +88,9 @@
   let justRefreshed = $state(false);
   let apiError = $state('');
   let statusFilter = $state('Semua');
+  let isDesktop = $state(
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : false
+  );
 
   let activeController = null;
   let activeIsSilent = false;
@@ -159,7 +162,9 @@
       }
 
       const nextData = Array.isArray(res.data) ? res.data : [];
-      const nextSignature = JSON.stringify(nextData);
+      const nextSignature = `${nextData.length}:${nextData
+        .map((d) => `${d.id_pendaftaran}-${d.status_antrean}-${d.keluhan_awal || ''}`)
+        .join('|')}`;
 
       if (nextSignature !== lastPayloadSignature) {
         lastPayloadSignature = nextSignature;
@@ -203,14 +208,28 @@
     isDestroyed = false;
     untrack(() => loadRingkasan(false, false));
 
-    const hentikanPolling = mulaiPolling(
-      (signal) => loadRingkasan(true, false, signal),
-      POLL_INTERVAL_MS
-    );
+    const mq = window.matchMedia('(min-width: 768px)');
+    isDesktop = mq.matches;
+    const onMqChange = (e) => {
+      isDesktop = e.matches;
+    };
+    mq.addEventListener('change', onMqChange);
+
+    let hentikanPolling = null;
+    const delayTimer = setTimeout(() => {
+      if (!isDestroyed) {
+        hentikanPolling = mulaiPolling(
+          (signal) => loadRingkasan(true, false, signal),
+          POLL_INTERVAL_MS
+        );
+      }
+    }, POLL_INITIAL_DELAY_MS);
 
     return () => {
       isDestroyed = true;
-      hentikanPolling();
+      clearTimeout(delayTimer);
+      if (hentikanPolling) hentikanPolling();
+      mq.removeEventListener('change', onMqChange);
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
       if (activeController) activeController.abort();
     };
@@ -318,13 +337,13 @@
   ]);
 </script>
 
-<div class="min-h-screen bg-clinical-grid flex flex-col">
+<div class="bg-clinical-grid flex flex-col">
   <div
-    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 gap-6"
+    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-4 lg:pb-8 gap-6"
   >
     <main id="konten-utama" tabindex="-1" class="flex-1 min-w-0 space-y-5 sm:space-y-6">
       <!-- Header Operasional Loket -->
-      <div class="page-head flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+      <div class="page-head flex flex-col lg:flex-row lg:items-end justify-between gap-3.5 sm:gap-4">
         <div class="space-y-1 min-w-0">
           <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span class="text-[11px] font-bold uppercase tracking-[0.12em] text-[#0D4A8C]">
@@ -332,7 +351,7 @@
             </span>
             <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
               <span class="live-dot shrink-0"></span>
-              <span>Tersinkron tiap 3 detik</span>
+              <span>Tersinkron otomatis</span>
             </span>
           </div>
           <h1 class="font-heading text-xl sm:text-2xl font-bold text-[#072448]">
@@ -343,13 +362,13 @@
           </p>
         </div>
 
-        <div class="grid grid-cols-[auto_1fr] sm:flex sm:items-center gap-2.5 w-full sm:w-auto shrink-0">
+        <div class="flex flex-col min-[380px]:flex-row sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onclick={() => loadRingkasan(false, true)}
             disabled={refreshing}
             aria-busy={refreshing}
-            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.98] shadow-2xs transition-[transform,background-color,border-color,color] duration-200 ease-out motion-reduce:transition-none cursor-pointer disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2 {justRefreshed
+            class="min-h-[42px] inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.98] shadow-2xs transition-[transform,background-color,border-color,color] duration-200 ease-out motion-reduce:transition-none cursor-pointer disabled:opacity-75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2 shrink-0 {justRefreshed
               ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
               : 'border-sky-200/90 bg-sky-50/75 hover:bg-sky-100/80 hover:border-sky-300 text-[#0D4A8C]'}"
           >
@@ -369,10 +388,11 @@
           <a
             href="/admin/antrean"
             use:link
-            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm transition-[transform] duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2 whitespace-nowrap"
+            class="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm transition-[transform] duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2"
           >
             <UserPlus class="w-4 h-4 shrink-0" />
-            <span>Kelola & Terbitkan Antrean</span>
+            <span class="sm:hidden">Kelola Antrean</span>
+            <span class="hidden sm:inline">Kelola & Terbitkan Antrean</span>
           </a>
         </div>
       </div>
@@ -390,7 +410,7 @@
       <!-- 4 Kartu KPI Utama -->
       <section
         aria-label="Statistik Kunjungan Loket"
-        class="grid grid-cols-1 min-[360px]:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4"
+        class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4"
       >
         <StatCard
           label="Total Kunjungan"
@@ -510,17 +530,17 @@
           {#each poliStats as poli (poli.nama)}
             {@const Icon = poli.icon}
             <div
-              class="rounded-2xl border p-4 sm:p-5 space-y-3.5 sm:space-y-4 transition-[transform,border-color] duration-200 ease-out motion-reduce:transition-none hover:-translate-y-0.5 {poli.cardSurface}"
+              class="rounded-2xl border p-3.5 sm:p-5 space-y-3 sm:space-y-4 transition-[transform,border-color] duration-200 ease-out motion-reduce:transition-none hover:-translate-y-0.5 {poli.cardSurface}"
             >
               <div class="flex items-start justify-between gap-3">
                 <div class="flex items-center gap-3 min-w-0">
                   <div
-                    class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 {poli.iconWrap}"
+                    class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 {poli.iconWrap}"
                   >
-                    <Icon class="w-5 h-5" />
+                    <Icon class="w-4 h-4 sm:w-5 sm:h-5" />
                   </div>
                   <div class="min-w-0">
-                    <h3 class="font-heading font-bold text-base text-[#072448] leading-tight truncate">
+                    <h3 class="font-heading font-bold text-sm sm:text-base text-[#072448] leading-tight truncate">
                       {poli.nama}
                     </h3>
                     <p class="text-[11px] text-muted mt-0.5 line-clamp-1">{poli.deskripsi}</p>
@@ -528,17 +548,24 @@
                 </div>
 
                 <span
-                  class="px-2.5 py-1 rounded-lg border font-mono text-[11px] font-bold shrink-0 {poli.badgeClass}"
+                  class="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg border font-mono text-[11px] font-bold shrink-0 {poli.badgeClass}"
                 >
                   {poli.kode}
                 </span>
               </div>
 
-              <div class="flex items-baseline gap-1.5">
-                <span class="font-heading text-3xl font-extrabold tabular-nums {poli.countText}">
-                  {poli.count}
-                </span>
-                <span class="text-xs font-semibold text-slate-600">pasien</span>
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-baseline gap-1.5">
+                  <span class="font-heading text-2xl sm:text-3xl font-extrabold tabular-nums {poli.countText}">
+                    {poli.count}
+                  </span>
+                  <span class="text-xs font-semibold text-slate-600">pasien</span>
+                </div>
+
+                <div class="flex items-center gap-3 text-[11px] text-slate-600 md:hidden">
+                  <span>Aktif: <strong class="font-mono text-[#072448]">{poli.aktif}</strong></span>
+                  <span>Selesai: <strong class="font-mono text-emerald-700">{poli.selesai}</strong></span>
+                </div>
               </div>
 
               <div class="space-y-2">
@@ -549,7 +576,7 @@
                   ></div>
                 </div>
 
-                <div class="flex items-center justify-between text-[11px] text-slate-600 pt-0.5">
+                <div class="hidden md:flex items-center justify-between text-[11px] text-slate-600 pt-0.5">
                   <span>Aktif: <strong class="font-mono text-[#072448]">{poli.aktif}</strong></span>
                   <span>Selesai: <strong class="font-mono text-emerald-700">{poli.selesai}</strong></span>
                 </div>
@@ -563,7 +590,7 @@
           <a
             href="/admin/antrean"
             use:link
-            class="group min-h-[54px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-sky-200/90 bg-gradient-to-br from-sky-50/90 to-blue-50/60 hover:from-sky-100/80 hover:to-blue-100/70 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color] duration-200 ease-out motion-reduce:transition-none"
+            class="group min-h-[52px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-sky-200/90 bg-gradient-to-br from-sky-50/90 to-blue-50/60 hover:from-sky-100/80 hover:to-blue-100/70 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color] duration-200 ease-out motion-reduce:transition-none"
           >
             <div class="flex items-center gap-3 min-w-0">
               <div
@@ -584,7 +611,7 @@
           <a
             href="/admin/pasien"
             use:link
-            class="group min-h-[54px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 to-orange-50/50 hover:from-amber-100/80 hover:to-orange-100/60 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color] duration-200 ease-out motion-reduce:transition-none"
+            class="group min-h-[52px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 to-orange-50/50 hover:from-amber-100/80 hover:to-orange-100/60 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color] duration-200 ease-out motion-reduce:transition-none"
           >
             <div class="flex items-center gap-3 min-w-0">
               <div
@@ -605,7 +632,7 @@
           <a
             href="/admin/pengguna"
             use:link
-            class="group min-h-[54px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 to-teal-50/50 hover:from-emerald-100/80 hover:to-teal-100/60 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color] duration-200 ease-out motion-reduce:transition-none"
+            class="group min-h-[52px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 to-teal-50/50 hover:from-emerald-100/80 hover:to-teal-100/60 hover:-translate-y-0.5 active:translate-y-0 transition-[transform,background-color] duration-200 ease-out motion-reduce:transition-none"
           >
             <div class="flex items-center gap-3 min-w-0">
               <div
@@ -653,7 +680,7 @@
             <div
               role="group"
               aria-label="Filter status kunjungan"
-              class="grid grid-cols-2 sm:inline-flex sm:flex-wrap items-center gap-1 p-1 rounded-xl bg-sky-50/85 border border-sky-200/80 w-full sm:w-auto"
+              class="flex items-center gap-1.5 overflow-x-auto p-1 rounded-xl bg-sky-50/85 border border-sky-200/80 w-full sm:w-auto"
             >
               {#each filterTabs as tab (tab.key)}
                 {@const active = statusFilter === tab.key}
@@ -661,12 +688,12 @@
                   type="button"
                   aria-pressed={active}
                   onclick={() => handleChangeFilter(tab.key)}
-                  class="min-h-[36px] inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] {active
+                  class="min-h-[36px] inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] {active
                     ? 'bg-[#0D4A8C] text-white shadow-2xs'
                     : 'text-slate-600 hover:text-[#072448]'}"
                 >
-                  <span class="truncate">{tab.label}</span>
-                  <span class="font-mono text-[11px] shrink-0 {active ? 'text-sky-200' : 'opacity-75'}">
+                  <span>{tab.label}</span>
+                  <span class="font-mono text-[11px] {active ? 'text-sky-200' : 'opacity-75'}">
                     ({tab.count})
                   </span>
                 </button>
@@ -684,180 +711,182 @@
           </div>
         </div>
 
-        <!-- TAMPILAN KARTU MOBILE (< md) -->
-        <div class="md:hidden divide-y divide-slate-200/80">
-          {#if loading && safeList.length === 0}
-            {#each [1, 2, 3] as n (n)}
-              <div class="p-4 space-y-3 animate-pulse motion-reduce:animate-none">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2">
-                    <div class="h-6 w-16 bg-slate-200 rounded-lg"></div>
-                    <div class="h-6 w-24 bg-slate-100 rounded-lg"></div>
+        {#if !isDesktop}
+          <!-- TAMPILAN KARTU MOBILE (< md) -->
+          <div class="divide-y divide-slate-200/80">
+            {#if loading && safeList.length === 0}
+              {#each [1, 2, 3] as n (n)}
+                <div class="p-4 space-y-3 animate-pulse motion-reduce:animate-none">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <div class="h-6 w-16 bg-slate-200 rounded-lg"></div>
+                      <div class="h-6 w-24 bg-slate-100 rounded-lg"></div>
+                    </div>
+                    <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
                   </div>
-                  <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+                  <div class="h-16 bg-slate-100 rounded-xl"></div>
+                  <div class="h-9 bg-slate-100 rounded-xl"></div>
                 </div>
-                <div class="h-16 bg-slate-100 rounded-xl"></div>
-                <div class="h-9 bg-slate-100 rounded-xl"></div>
+              {/each}
+            {:else if visibleKunjungan.length === 0}
+              <div class="p-5">
+                <EmptyState
+                  title="Belum ada kunjungan"
+                  desc="Belum ada data kunjungan pada kategori status ini. Daftar akan terisi otomatis saat ada pasien."
+                />
               </div>
-            {/each}
-          {:else if visibleKunjungan.length === 0}
-            <div class="p-5">
-              <EmptyState
-                title="Belum ada kunjungan"
-                desc="Belum ada data kunjungan pada kategori status ini. Daftar akan terisi otomatis saat ada pasien."
-              />
-            </div>
-          {:else}
-            {#each visibleKunjungan as row (row.id_pendaftaran)}
-              {@const poliStyle = getPoliStyle(row.poli_tujuan)}
-              {@const PoliIcon = poliStyle.icon}
-              <div class="p-4 space-y-3 hover:bg-sky-50/40 transition-colors">
-                <!-- Baris 1: Nomor Antrean, Poliklinik & Status -->
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-                    <span
-                      class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {poliStyle.ticketClass}"
-                    >
-                      {row.no_antrean}
-                    </span>
-                    <span
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliStyle.pillClass}"
-                    >
-                      <PoliIcon class="w-3.5 h-3.5 shrink-0" />
-                      <span>{row.poli_tujuan}</span>
-                    </span>
-                  </div>
-
-                  <div class="shrink-0">
-                    <StatusBadge status={row.status_antrean} />
-                  </div>
-                </div>
-
-                <!-- Baris 2: Identitas Pasien & Keluhan Awal -->
-                <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
-                  <div>
-                    <p class="font-semibold text-sm text-[#072448] leading-snug break-words">
-                      {row.nama_lengkap || '—'}
-                    </p>
-                    <p class="text-[11px] text-muted font-mono mt-0.5">
-                      NIK: {row.nik || '—'}
-                    </p>
-                  </div>
-
-                  <div class="pt-2 border-t border-slate-200/70 text-xs">
-                    <span class="text-[10px] font-bold uppercase tracking-wider text-muted block">
-                      Keluhan Awal
-                    </span>
-                    <p class="text-slate-700 mt-0.5 break-words leading-relaxed">
-                      {row.keluhan_awal || '—'}
-                    </p>
-                  </div>
-                </div>
-
-                <!-- Baris 3: Tindakan -->
-                <a
-                  href="/admin/antrean"
-                  use:link
-                  class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/65 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold text-[#0D4A8C] transition-colors duration-150"
-                >
-                  <span>Kelola Antrean</span>
-                  <ArrowRight class="w-3.5 h-3.5" />
-                </a>
-              </div>
-            {/each}
-          {/if}
-        </div>
-
-        <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
-        <div class="hidden md:block overflow-x-auto">
-          <table use:stackTable class="w-full text-left text-sm">
-            <thead
-              class="bg-gradient-to-r from-sky-50/90 via-slate-50/90 to-sky-50/75 text-[11px] font-bold uppercase tracking-wider text-[#072448]/80 border-b border-sky-200/80"
-            >
-              <tr>
-                <th class="px-5 py-3.5">No. Antrean</th>
-                <th class="px-5 py-3.5">Identitas Pasien</th>
-                <th class="px-5 py-3.5">Poliklinik</th>
-                <th class="px-5 py-3.5">Keluhan Awal</th>
-                <th class="px-5 py-3.5">Status</th>
-                <th class="px-5 py-3.5 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-200/80">
-              {#if loading && safeList.length === 0}
-                {#each [1, 2, 3] as n (n)}
-                  <tr class="animate-pulse motion-reduce:animate-none">
-                    <td class="px-5 py-4"><div class="h-6 w-16 bg-slate-200 rounded-lg"></div></td>
-                    <td class="px-5 py-4 space-y-1.5">
-                      <div class="h-4 w-36 bg-slate-200 rounded"></div>
-                      <div class="h-3 w-28 bg-slate-100 rounded"></div>
-                    </td>
-                    <td class="px-5 py-4"><div class="h-6 w-24 bg-slate-100 rounded-lg"></div></td>
-                    <td class="px-5 py-4"><div class="h-4 w-44 bg-slate-100 rounded"></div></td>
-                    <td class="px-5 py-4"><div class="h-6 w-20 bg-slate-200 rounded-full"></div></td>
-                    <td class="px-5 py-4">
-                      <div class="h-7 w-20 bg-slate-100 rounded-lg ml-auto"></div>
-                    </td>
-                  </tr>
-                {/each}
-              {:else if visibleKunjungan.length === 0}
-                <tr>
-                  <td colspan="6" class="px-5 py-8">
-                    <EmptyState
-                      title="Belum ada kunjungan"
-                      desc="Belum ada data kunjungan pada kategori status ini. Daftar akan terisi otomatis saat ada pasien."
-                    />
-                  </td>
-                </tr>
-              {:else}
-                {#each visibleKunjungan as row (row.id_pendaftaran)}
-                  {@const poliStyle = getPoliStyle(row.poli_tujuan)}
-                  {@const PoliIcon = poliStyle.icon}
-                  <tr class="hover:bg-sky-50/50 transition-colors duration-150">
-                    <td class="px-5 py-3.5">
+            {:else}
+              {#each visibleKunjungan as row (row.id_pendaftaran)}
+                {@const poliStyle = getPoliStyle(row.poli_tujuan)}
+                {@const PoliIcon = poliStyle.icon}
+                <div class="p-4 space-y-3 hover:bg-sky-50/40 transition-colors">
+                  <!-- Baris 1: Nomor Antrean, Poliklinik & Status -->
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-1.5 min-w-0">
                       <span
-                        class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs {poliStyle.ticketClass}"
+                        class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs shrink-0 {poliStyle.ticketClass}"
                       >
                         {row.no_antrean}
                       </span>
-                    </td>
-                    <td class="px-5 py-3.5">
-                      <p class="font-semibold text-[#072448]">{row.nama_lengkap || '—'}</p>
-                      <p class="text-xs text-muted font-mono">NIK: {row.nik || '—'}</p>
-                    </td>
-                    <td class="px-5 py-3.5">
                       <span
-                        class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliStyle.pillClass}"
+                        class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliStyle.pillClass}"
                       >
-                        <PoliIcon class="w-3.5 h-3.5" />
+                        <PoliIcon class="w-3.5 h-3.5 shrink-0" />
                         <span>{row.poli_tujuan}</span>
                       </span>
-                    </td>
-                    <td
-                      class="px-5 py-3.5 text-slate-700 sm:max-w-xs sm:truncate"
-                      title={row.keluhan_awal || ''}
-                    >
-                      {row.keluhan_awal || '—'}
-                    </td>
-                    <td class="px-5 py-3.5">
+                    </div>
+
+                    <div class="shrink-0">
                       <StatusBadge status={row.status_antrean} />
-                    </td>
-                    <td class="px-5 py-3.5 text-right">
-                      <a
-                        href="/admin/antrean"
-                        use:link
-                        class="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-sky-200/90 bg-sky-50/50 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white text-xs font-semibold text-[#0D4A8C] transition-colors duration-150"
-                      >
-                        <span>Kelola</span>
-                        <ArrowRight class="w-3 h-3" />
-                      </a>
+                    </div>
+                  </div>
+
+                  <!-- Baris 2: Identitas Pasien & Keluhan Awal -->
+                  <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                    <div>
+                      <p class="font-semibold text-sm text-[#072448] leading-snug break-words">
+                        {row.nama_lengkap || '—'}
+                      </p>
+                      <p class="text-[11px] text-muted font-mono mt-0.5">
+                        NIK: {row.nik || '—'}
+                      </p>
+                    </div>
+
+                    <div class="pt-2 border-t border-slate-200/70 text-xs">
+                      <span class="text-[10px] font-bold uppercase tracking-wider text-muted block">
+                        Keluhan Awal
+                      </span>
+                      <p class="text-slate-700 mt-0.5 break-words leading-relaxed">
+                        {row.keluhan_awal || '—'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <!-- Baris 3: Tindakan -->
+                  <a
+                    href="/admin/antrean"
+                    use:link
+                    class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/65 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold text-[#0D4A8C] transition-colors duration-150"
+                  >
+                    <span>Kelola Antrean</span>
+                    <ArrowRight class="w-3.5 h-3.5" />
+                  </a>
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {:else}
+          <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead
+                class="bg-gradient-to-r from-sky-50/90 via-slate-50/90 to-sky-50/75 text-[11px] font-bold uppercase tracking-wider text-[#072448]/80 border-b border-sky-200/80"
+              >
+                <tr>
+                  <th class="px-5 py-3.5">No. Antrean</th>
+                  <th class="px-5 py-3.5">Identitas Pasien</th>
+                  <th class="px-5 py-3.5">Poliklinik</th>
+                  <th class="px-5 py-3.5">Keluhan Awal</th>
+                  <th class="px-5 py-3.5">Status</th>
+                  <th class="px-5 py-3.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200/80">
+                {#if loading && safeList.length === 0}
+                  {#each [1, 2, 3] as n (n)}
+                    <tr class="animate-pulse motion-reduce:animate-none">
+                      <td class="px-5 py-4"><div class="h-6 w-16 bg-slate-200 rounded-lg"></div></td>
+                      <td class="px-5 py-4 space-y-1.5">
+                        <div class="h-4 w-36 bg-slate-200 rounded"></div>
+                        <div class="h-3 w-28 bg-slate-100 rounded"></div>
+                      </td>
+                      <td class="px-5 py-4"><div class="h-6 w-24 bg-slate-100 rounded-lg"></div></td>
+                      <td class="px-5 py-4"><div class="h-4 w-44 bg-slate-100 rounded"></div></td>
+                      <td class="px-5 py-4"><div class="h-6 w-20 bg-slate-200 rounded-full"></div></td>
+                      <td class="px-5 py-4">
+                        <div class="h-7 w-20 bg-slate-100 rounded-lg ml-auto"></div>
+                      </td>
+                    </tr>
+                  {/each}
+                {:else if visibleKunjungan.length === 0}
+                  <tr>
+                    <td colspan="6" class="px-5 py-8">
+                      <EmptyState
+                        title="Belum ada kunjungan"
+                        desc="Belum ada data kunjungan pada kategori status ini. Daftar akan terisi otomatis saat ada pasien."
+                      />
                     </td>
                   </tr>
-                {/each}
-              {/if}
-            </tbody>
-          </table>
-        </div>
+                {:else}
+                  {#each visibleKunjungan as row (row.id_pendaftaran)}
+                    {@const poliStyle = getPoliStyle(row.poli_tujuan)}
+                    {@const PoliIcon = poliStyle.icon}
+                    <tr class="hover:bg-sky-50/50 transition-colors duration-150">
+                      <td class="px-5 py-3.5">
+                        <span
+                          class="px-2.5 py-1 rounded-lg border font-mono font-bold text-xs {poliStyle.ticketClass}"
+                        >
+                          {row.no_antrean}
+                        </span>
+                      </td>
+                      <td class="px-5 py-3.5">
+                        <p class="font-semibold text-[#072448]">{row.nama_lengkap || '—'}</p>
+                        <p class="text-xs text-muted font-mono">NIK: {row.nik || '—'}</p>
+                      </td>
+                      <td class="px-5 py-3.5">
+                        <span
+                          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliStyle.pillClass}"
+                        >
+                          <PoliIcon class="w-3.5 h-3.5" />
+                          <span>{row.poli_tujuan}</span>
+                        </span>
+                      </td>
+                      <td
+                        class="px-5 py-3.5 text-slate-700 sm:max-w-xs sm:truncate"
+                        title={row.keluhan_awal || ''}
+                      >
+                        {row.keluhan_awal || '—'}
+                      </td>
+                      <td class="px-5 py-3.5">
+                        <StatusBadge status={row.status_antrean} />
+                      </td>
+                      <td class="px-5 py-3.5 text-right">
+                        <a
+                          href="/admin/antrean"
+                          use:link
+                          class="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-sky-200/90 bg-sky-50/50 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white text-xs font-semibold text-[#0D4A8C] transition-colors duration-150"
+                        >
+                          <span>Kelola</span>
+                          <ArrowRight class="w-3 h-3" />
+                        </a>
+                      </td>
+                    </tr>
+                  {/each}
+                {/if}
+              </tbody>
+            </table>
+          </div>
+        {/if}
 
         {#if filteredKunjungan.length > 10}
           <div

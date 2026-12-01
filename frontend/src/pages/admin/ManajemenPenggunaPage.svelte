@@ -29,15 +29,17 @@
     Loader2,
     ArrowRight,
     Sparkles,
+    ChevronDown,
   } from '@lucide/svelte';
   import api from '../../lib/api.js';
   import { inisialDari } from '../../lib/format.js';
   import { ROLE_OPTIONS, ROLE_OPTION_MAP, POLI_OPTIONS } from '../../lib/role-options.js';
   import RiwayatAkunPanel from '../../components/RiwayatAkunPanel.svelte';
-  import { stackTable } from '../../lib/stack-table.js';
   import { toast, confirm } from '../../lib/toast.svelte.js';
 
   const POLL_INTERVAL_MS = 3000;
+  const POLL_INITIAL_DELAY_MS = 5000;
+  const PAGE_STEP = 15;
 
   function portal(node) {
     document.body.appendChild(node);
@@ -58,6 +60,15 @@
     );
   }
 
+  function buildSignature(list) {
+    return `${list.length}:${list
+      .map(
+        (u) =>
+          `${u.id_pengguna}-${u.role}-${u.is_verified}-${u.poli || ''}-${u.nip || ''}-${u.nomor_str || ''}-${u.nomor_sika || ''}`
+      )
+      .join('|')}`;
+  }
+
   const initialsOf = (nama) => inisialDari(nama, 'U');
 
   function getRoleOption(role) {
@@ -72,7 +83,11 @@
   let apiError = $state('');
   let roleFilter = $state('Semua');
   let searchQuery = $state('');
+  let visibleLimit = $state(PAGE_STEP);
   let logRefreshKey = $state(0);
+  let isDesktop = $state(
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : false
+  );
 
   // State Modal Tambah Akun Petugas Baru (kosong secara default)
   let showAddModal = $state(false);
@@ -269,14 +284,14 @@
 
       if (isManualRefresh) {
         const elapsed = Date.now() - startedAt;
-        if (elapsed < 380) {
-          await new Promise((resolve) => setTimeout(resolve, 380 - elapsed));
+        if (elapsed < 340) {
+          await new Promise((resolve) => setTimeout(resolve, 340 - elapsed));
         }
         if (isDestroyed || controller.signal.aborted) return;
       }
 
       const nextData = Array.isArray(usersRes.data) ? usersRes.data : [];
-      const nextSignature = JSON.stringify(nextData);
+      const nextSignature = buildSignature(nextData);
       const hasChanges = nextSignature !== lastPayloadSignature;
 
       if (hasChanges) {
@@ -332,14 +347,28 @@
     isDestroyed = false;
     untrack(() => loadUsers(false, false));
 
-    const stopPolling = mulaiPolling(async (signal) => {
-      if (showAddModal || roleModalUser || verifyingUserId !== null) return;
-      await loadUsers(true, false, signal);
-    }, POLL_INTERVAL_MS);
+    const mq = window.matchMedia('(min-width: 768px)');
+    isDesktop = mq.matches;
+    const onMqChange = (e) => {
+      isDesktop = e.matches;
+    };
+    mq.addEventListener('change', onMqChange);
+
+    let stopPolling = null;
+    const delayTimer = setTimeout(() => {
+      if (!isDestroyed) {
+        stopPolling = mulaiPolling(async (signal) => {
+          if (showAddModal || roleModalUser || verifyingUserId !== null) return;
+          await loadUsers(true, false, signal);
+        }, POLL_INTERVAL_MS);
+      }
+    }, POLL_INITIAL_DELAY_MS);
 
     return () => {
       isDestroyed = true;
-      stopPolling();
+      clearTimeout(delayTimer);
+      if (stopPolling) stopPolling();
+      mq.removeEventListener('change', onMqChange);
       clearAddTimers();
       clearRoleTimers();
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
@@ -351,6 +380,7 @@
   function handleSelectFilter(nextFilter) {
     if (nextFilter === roleFilter) return;
     roleFilter = nextFilter;
+    visibleLimit = PAGE_STEP;
   }
 
   const safeUsers = $derived(Array.isArray(users) ? users : []);
@@ -479,6 +509,9 @@
 
     return result;
   });
+
+  const visibleUsers = $derived(filteredUsers.slice(0, visibleLimit));
+  const hasMore = $derived(filteredUsers.length > visibleLimit);
 
   function getRoleMeta(role) {
     const opt = getRoleOption(role);
@@ -611,9 +644,9 @@
   }
 </script>
 
-<div class="min-h-screen bg-clinical-grid flex flex-col">
+<div class="bg-clinical-grid flex flex-col">
   <div
-    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:pb-8 gap-6 lg:gap-8"
+    class="flex-1 flex flex-col lg:flex-row max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-4 lg:pb-8 gap-6 lg:gap-8"
   >
     <main id="konten-utama" tabindex="-1" class="flex-1 min-w-0 space-y-5 sm:space-y-6">
       <!-- Header Halaman Manajemen Pengguna -->
@@ -625,7 +658,7 @@
             </span>
             <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-muted">
               <span class="live-dot shrink-0"></span>
-              <span>Tersinkron tiap 3 detik</span>
+              <span>Tersinkron otomatis</span>
             </span>
           </div>
           <h1 class="font-heading text-xl sm:text-2xl font-bold text-[#072448]">
@@ -636,13 +669,13 @@
           </p>
         </div>
 
-        <div class="grid grid-cols-[auto_1fr] sm:flex sm:items-center gap-2.5 w-full sm:w-auto shrink-0">
+        <div class="flex flex-col min-[380px]:flex-row sm:items-center gap-2 sm:gap-2.5 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onclick={() => loadUsers(false, true)}
             disabled={refreshing}
             aria-busy={refreshing}
-            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.97] shadow-2xs transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer disabled:opacity-75 disabled:cursor-wait {justRefreshed
+            class="min-h-[42px] inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.97] shadow-2xs transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer disabled:opacity-75 disabled:cursor-wait shrink-0 {justRefreshed
               ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
               : 'border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-sky-100/90 hover:border-sky-300 hover:-translate-y-0.5'}"
           >
@@ -662,7 +695,7 @@
           <button
             type="button"
             onclick={openAddModal}
-            class="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer whitespace-nowrap"
+            class="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer whitespace-nowrap"
           >
             <UserPlus class="w-4 h-4 shrink-0" />
             <span>Tambah Akun Petugas</span>
@@ -762,9 +795,7 @@
 
       <!-- Baris Filter Role Berikon + Pencarian -->
       <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div
-          class="flex items-center gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap sm:overflow-visible"
-        >
+        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           {#each filterTabs as tab (tab.key)}
             {@const Icon = tab.icon}
             {@const isActive = roleFilter === tab.key}
@@ -772,16 +803,16 @@
               type="button"
               aria-pressed={isActive}
               onclick={() => handleSelectFilter(tab.key)}
-              class="shrink-0 min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {isActive
+              class="min-h-[40px] inline-flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] {isActive
                 ? tab.activeClass
                 : 'bg-white text-slate-700 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40'}"
             >
               <Icon
-                class="w-3.5 h-3.5 transition-colors duration-200 {isActive ? 'text-white' : tab.idleIconClass}"
+                class="w-3.5 h-3.5 shrink-0 transition-colors duration-200 {isActive ? 'text-white' : tab.idleIconClass}"
               />
-              <span>{tab.label}</span>
+              <span class="truncate">{tab.label}</span>
               <span
-                class="px-1.5 py-0.5 rounded-md font-mono text-[11px] tabular-nums transition-colors duration-200 {isActive
+                class="px-1.5 py-0.5 rounded-md font-mono text-[11px] tabular-nums shrink-0 transition-colors duration-200 {isActive
                   ? 'bg-white/20 text-white'
                   : 'bg-slate-100 text-slate-600'}"
               >
@@ -800,13 +831,19 @@
             name="search_pengguna_sistem"
             autocomplete="off"
             bind:value={searchQuery}
+            oninput={() => {
+              visibleLimit = PAGE_STEP;
+            }}
             placeholder="Cari nama, username, email, NIK, NIP..."
             class="w-full min-h-[42px] pl-10 pr-8 py-2 rounded-xl border border-slate-200/95 bg-white text-base sm:text-sm text-[#072448] placeholder:text-slate-400 shadow-2xs transition-all duration-150 focus:border-[#0277BD] focus:outline-none focus:ring-2 focus:ring-[#0277BD]/20"
           />
           {#if searchQuery}
             <button
               type="button"
-              onclick={() => (searchQuery = '')}
+              onclick={() => {
+                searchQuery = '';
+                visibleLimit = PAGE_STEP;
+              }}
               aria-label="Hapus pencarian"
               class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
             >
@@ -819,336 +856,351 @@
       <!-- Kontainer Daftar Pengguna -->
       <section
         aria-label="Daftar Akun Pengguna"
-        class="bg-white border border-slate-200/90 rounded-2xl shadow-card overflow-hidden transition-all duration-200 {refreshing
-          ? 'opacity-70 ring-2 ring-sky-200/80'
-          : tablePulse
-            ? 'ring-2 ring-emerald-300/70'
-            : 'opacity-100'}"
+        class="bg-white border border-slate-200/90 rounded-2xl shadow-card overflow-hidden transition-shadow duration-200 {tablePulse
+          ? 'ring-2 ring-emerald-300/70'
+          : ''}"
       >
-        <!-- TAMPILAN KARTU MOBILE (< md) -->
-        <div class="md:hidden divide-y divide-slate-200/80">
-          {#if loading && safeUsers.length === 0}
-            {#each [1, 2, 3] as n (n)}
-              <div class="p-4 space-y-3 animate-pulse">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2.5">
-                    <div class="w-9 h-9 rounded-xl bg-slate-200"></div>
-                    <div class="space-y-1.5">
-                      <div class="h-4 w-32 bg-slate-200 rounded"></div>
-                      <div class="h-3 w-24 bg-slate-100 rounded"></div>
+        {#if !isDesktop}
+          <!-- TAMPILAN KARTU MOBILE (< md) -->
+          <div class="divide-y divide-slate-200/80">
+            {#if loading && safeUsers.length === 0}
+              {#each [1, 2, 3] as n (n)}
+                <div class="p-4 space-y-3 animate-pulse motion-reduce:animate-none">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5">
+                      <div class="w-9 h-9 rounded-xl bg-slate-200"></div>
+                      <div class="space-y-1.5">
+                        <div class="h-4 w-32 bg-slate-200 rounded"></div>
+                        <div class="h-3 w-24 bg-slate-100 rounded"></div>
+                      </div>
                     </div>
+                    <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
                   </div>
-                  <div class="h-6 w-20 bg-slate-200 rounded-full"></div>
+                  <div class="h-12 bg-slate-100 rounded-xl"></div>
                 </div>
-                <div class="h-12 bg-slate-100 rounded-xl"></div>
+              {/each}
+            {:else if visibleUsers.length === 0}
+              <div class="p-5">
+                <EmptyState
+                  title="Tidak ada akun ditemukan"
+                  desc="Ubah filter kategori atau kata kunci pencarian untuk melihat daftar akun."
+                />
               </div>
-            {/each}
-          {:else if filteredUsers.length === 0}
-            <div class="p-5">
-              <EmptyState
-                title="Tidak ada akun ditemukan"
-                desc="Ubah filter kategori atau kata kunci pencarian untuk melihat daftar akun."
-              />
-            </div>
-          {:else}
-            {#each filteredUsers as item (item.raw.id_pengguna)}
-              {@const user = item.raw}
-              {@const roleMeta = getRoleMeta(user.role)}
-              {@const RoleIcon = roleMeta.icon}
-              {@const isVerified = item.verified}
-              {@const isPasien = item.isPasien}
-              <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
-                <!-- Baris 1: Avatar, Nama, Identitas & Status -->
-                <div class="flex items-start justify-between gap-2.5">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <div
-                      class="w-9 h-9 rounded-xl border font-heading font-bold text-xs flex items-center justify-center shrink-0 {roleMeta.avatarClass}"
-                    >
-                      {initialsOf(user.nama_lengkap)}
+            {:else}
+              {#each visibleUsers as item (item.raw.id_pengguna)}
+                {@const user = item.raw}
+                {@const roleMeta = getRoleMeta(user.role)}
+                {@const RoleIcon = roleMeta.icon}
+                {@const isVerified = item.verified}
+                {@const isPasien = item.isPasien}
+                <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
+                  <!-- Baris 1: Avatar, Nama, Identitas & Status -->
+                  <div class="flex items-start justify-between gap-2.5">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <div
+                        class="w-9 h-9 rounded-xl border font-heading font-bold text-xs flex items-center justify-center shrink-0 {roleMeta.avatarClass}"
+                      >
+                        {initialsOf(user.nama_lengkap)}
+                      </div>
+                      <div class="min-w-0">
+                        <p class="font-semibold text-sm text-ink leading-snug break-words">
+                          {user.nama_lengkap || '—'}
+                        </p>
+                        <p class="text-[11px] text-muted font-mono truncate">
+                          {#if isPasien}
+                            NIK: {user.nik || '—'}
+                          {:else}
+                            {user.nip ? `NIP: ${user.nip}` : 'Petugas Puskesmas'}
+                          {/if}
+                        </p>
+                      </div>
                     </div>
-                    <div class="min-w-0">
-                      <p class="font-semibold text-sm text-ink leading-snug break-words">
-                        {user.nama_lengkap || '—'}
-                      </p>
-                      <p class="text-[11px] text-muted font-mono truncate">
-                        {#if isPasien}
-                          NIK: {user.nik || '—'}
-                        {:else}
-                          {user.nip ? `NIP: ${user.nip}` : 'Petugas Puskesmas'}
-                        {/if}
-                      </p>
-                    </div>
-                  </div>
 
-                  <div class="shrink-0">
-                    {#if isVerified}
-                      <span
-                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold"
-                      >
-                        <BadgeCheck class="w-3 h-3" />
-                        <span>Terverifikasi</span>
-                      </span>
-                    {:else}
-                      <span
-                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold"
-                      >
-                        <ShieldAlert class="w-3 h-3" />
-                        <span>Menunggu</span>
-                      </span>
-                    {/if}
-                  </div>
-                </div>
-
-                <!-- Baris 2: Username, Email & Lencana Role -->
-                <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
-                  <div class="flex flex-wrap items-center justify-between gap-1 text-xs">
-                    <span class="font-mono font-semibold text-[#0D4A8C]">
-                      @{user.username || '—'}
-                    </span>
-                    <span class="text-slate-600 break-all">{user.email || '—'}</span>
-                  </div>
-
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span
-                      class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold {roleMeta.badgeClass}"
-                    >
-                      <RoleIcon class="w-3 h-3" />
-                      <span>{roleMeta.label}</span>
-                    </span>
-                    {#if user.poli}
-                      <span
-                        class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 text-[11px] font-medium"
-                      >
-                        {user.poli}
-                      </span>
-                    {/if}
-                    {#if user.nomor_str}
-                      <span
-                        class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-mono text-[10px]"
-                      >
-                        {user.nomor_str}
-                      </span>
-                    {/if}
-                    {#if user.nomor_sika}
-                      <span
-                        class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-mono text-[10px]"
-                      >
-                        {user.nomor_sika}
-                      </span>
-                    {/if}
-                  </div>
-                </div>
-
-                <!-- Baris 3: Tindakan -->
-                {#if isPasien && !isVerified}
-                  {@const isVerifyingThis = verifyingUserId === user.id_pengguna}
-                  <button
-                    type="button"
-                    disabled={verifyingUserId !== null}
-                    onclick={() => handleVerifyPasien(user)}
-                    class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-60 disabled:cursor-wait"
-                  >
-                    {#if isVerifyingThis}
-                      <Loader2 class="w-3.5 h-3.5 animate-spin" />
-                      <span>Memverifikasi...</span>
-                    {:else}
-                      <CheckCircle2 class="w-3.5 h-3.5" />
-                      <span>Verifikasi Akun Pasien</span>
-                    {/if}
-                  </button>
-                {:else if !isPasien}
-                  <button
-                    type="button"
-                    onclick={() => openRoleModal(user)}
-                    class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold shadow-2xs transition-all duration-150"
-                  >
-                    <UserCog class="w-3.5 h-3.5" />
-                    <span>Atur Role Petugas</span>
-                  </button>
-                {/if}
-              </div>
-            {/each}
-          {/if}
-        </div>
-
-        <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
-        <div class="hidden md:block overflow-x-auto">
-          <table use:stackTable class="w-full text-left text-sm">
-            <thead
-              class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-muted border-b border-slate-200"
-            >
-              <tr>
-                <th class="px-4 sm:px-5 py-3.5">Pengguna</th>
-                <th class="px-4 sm:px-5 py-3.5">Username & Email</th>
-                <th class="px-4 sm:px-5 py-3.5">Role / Unit Tugas</th>
-                <th class="px-4 sm:px-5 py-3.5">Status Akun</th>
-                <th class="px-4 sm:px-5 py-3.5 text-right">Tindakan</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-slate-200/80">
-              {#if loading && safeUsers.length === 0}
-                {#each [1, 2, 3, 4] as n (n)}
-                  <tr class="animate-pulse">
-                    <td class="px-5 py-4">
-                      <div class="flex items-center gap-3">
-                        <div class="w-9 h-9 rounded-xl bg-slate-200"></div>
-                        <div class="space-y-1.5">
-                          <div class="h-4 w-36 bg-slate-200 rounded"></div>
-                          <div class="h-3 w-28 bg-slate-100 rounded"></div>
-                        </div>
-                      </div>
-                    </td>
-                    <td class="px-5 py-4 space-y-1.5">
-                      <div class="h-3.5 w-24 bg-slate-200 rounded"></div>
-                      <div class="h-3 w-36 bg-slate-100 rounded"></div>
-                    </td>
-                    <td class="px-5 py-4"><div class="h-6 w-28 bg-slate-100 rounded-lg"></div></td>
-                    <td class="px-5 py-4"><div class="h-6 w-24 bg-slate-200 rounded-full"></div></td>
-                    <td class="px-5 py-4">
-                      <div class="h-8 w-24 bg-slate-100 rounded-full ml-auto"></div>
-                    </td>
-                  </tr>
-                {/each}
-              {:else if filteredUsers.length === 0}
-                <tr>
-                  <td colspan="5" class="px-5 py-8">
-                    <EmptyState
-                      title="Tidak ada akun ditemukan"
-                      desc="Ubah filter kategori atau kata kunci pencarian untuk melihat daftar akun."
-                    />
-                  </td>
-                </tr>
-              {:else}
-                {#each filteredUsers as item (item.raw.id_pengguna)}
-                  {@const user = item.raw}
-                  {@const roleMeta = getRoleMeta(user.role)}
-                  {@const RoleIcon = roleMeta.icon}
-                  {@const isVerified = item.verified}
-                  {@const isPasien = item.isPasien}
-                  <tr class="hover:bg-sky-50/35 transition-colors duration-150">
-                    <td class="px-4 sm:px-5 py-3.5">
-                      <div class="flex items-center gap-3">
-                        <div
-                          class="w-9 h-9 rounded-xl border font-heading font-bold text-xs flex items-center justify-center shrink-0 {roleMeta.avatarClass}"
-                        >
-                          {initialsOf(user.nama_lengkap)}
-                        </div>
-                        <div class="min-w-0">
-                          <p class="font-semibold text-ink truncate">{user.nama_lengkap || '—'}</p>
-                          <p class="text-xs text-muted font-mono">
-                            {#if isPasien}
-                              NIK: {user.nik || '—'}
-                            {:else}
-                              {user.nip ? `NIP: ${user.nip}` : 'Petugas Puskesmas'}
-                            {/if}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td class="px-4 sm:px-5 py-3.5">
-                      <p class="font-mono text-xs font-semibold text-[#0D4A8C]">
-                        @{user.username || '—'}
-                      </p>
-                      <p class="text-xs text-slate-600 break-all">{user.email || '—'}</p>
-                    </td>
-                    <td class="px-4 sm:px-5 py-3.5">
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        <span
-                          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold {roleMeta.badgeClass}"
-                        >
-                          <RoleIcon class="w-3.5 h-3.5" />
-                          <span>{roleMeta.label}</span>
-                        </span>
-                        {#if user.poli}
-                          <span
-                            class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium"
-                          >
-                            {user.poli}
-                          </span>
-                        {/if}
-                        {#if user.nomor_str}
-                          <span
-                            class="px-2 py-0.5 rounded-md bg-indigo-50/70 text-indigo-700 font-mono text-[11px]"
-                          >
-                            {user.nomor_str}
-                          </span>
-                        {/if}
-                        {#if user.nomor_sika}
-                          <span
-                            class="px-2 py-0.5 rounded-md bg-emerald-50/70 text-emerald-700 font-mono text-[11px]"
-                          >
-                            {user.nomor_sika}
-                          </span>
-                        {/if}
-                      </div>
-                    </td>
-                    <td class="px-4 sm:px-5 py-3.5">
+                    <div class="shrink-0">
                       {#if isVerified}
                         <span
-                          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold"
+                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold"
                         >
-                          <BadgeCheck class="w-3.5 h-3.5" />
+                          <BadgeCheck class="w-3 h-3" />
                           <span>Terverifikasi</span>
                         </span>
                       {:else}
                         <span
-                          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold"
+                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold"
                         >
-                          <ShieldAlert class="w-3.5 h-3.5" />
-                          <span>Menunggu Verifikasi</span>
+                          <ShieldAlert class="w-3 h-3" />
+                          <span>Menunggu</span>
                         </span>
                       {/if}
-                    </td>
-                    <td class="px-4 sm:px-5 py-3.5 text-right">
-                      <div class="inline-flex items-center justify-end gap-2">
-                        {#if isPasien && !isVerified}
-                          {@const isVerifyingThis = verifyingUserId === user.id_pengguna}
-                          <button
-                            type="button"
-                            disabled={verifyingUserId !== null}
-                            onclick={() => handleVerifyPasien(user)}
-                            class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-60 disabled:cursor-wait"
-                          >
-                            {#if isVerifyingThis}
-                              <Loader2 class="w-3.5 h-3.5 animate-spin" />
-                              <span>Memverifikasi...</span>
-                            {:else}
-                              <CheckCircle2 class="w-3.5 h-3.5" />
-                              <span>Verifikasi</span>
-                            {/if}
-                          </button>
-                        {:else if !isPasien}
-                          <button
-                            type="button"
-                            onclick={() => openRoleModal(user)}
-                            class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-xs font-semibold shadow-2xs transition-all duration-150"
-                          >
-                            <UserCog class="w-3.5 h-3.5" />
-                            <span>Atur Role</span>
-                          </button>
-                        {:else}
-                          <span
-                            class="text-xs font-medium text-slate-400"
-                            title="Role pasien tidak dapat diubah">—</span
-                          >
-                        {/if}
-                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Baris 2: Username, Email & Lencana Role -->
+                  <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                    <div class="flex flex-wrap items-center justify-between gap-1 text-xs">
+                      <span class="font-mono font-semibold text-[#0D4A8C]">
+                        @{user.username || '—'}
+                      </span>
+                      <span class="text-slate-600 break-all">{user.email || '—'}</span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold {roleMeta.badgeClass}"
+                      >
+                        <RoleIcon class="w-3 h-3" />
+                        <span>{roleMeta.label}</span>
+                      </span>
+                      {#if user.poli}
+                        <span
+                          class="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 text-[11px] font-medium"
+                        >
+                          {user.poli}
+                        </span>
+                      {/if}
+                      {#if user.nomor_str}
+                        <span
+                          class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-mono text-[10px]"
+                        >
+                          {user.nomor_str}
+                        </span>
+                      {/if}
+                      {#if user.nomor_sika}
+                        <span
+                          class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-mono text-[10px]"
+                        >
+                          {user.nomor_sika}
+                        </span>
+                      {/if}
+                    </div>
+                  </div>
+
+                  <!-- Baris 3: Tindakan -->
+                  {#if isPasien && !isVerified}
+                    {@const isVerifyingThis = verifyingUserId === user.id_pengguna}
+                    <button
+                      type="button"
+                      disabled={verifyingUserId !== null}
+                      onclick={() => handleVerifyPasien(user)}
+                      class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-60 disabled:cursor-wait"
+                    >
+                      {#if isVerifyingThis}
+                        <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                        <span>Memverifikasi...</span>
+                      {:else}
+                        <CheckCircle2 class="w-3.5 h-3.5" />
+                        <span>Verifikasi Akun Pasien</span>
+                      {/if}
+                    </button>
+                  {:else if !isPasien}
+                    <button
+                      type="button"
+                      onclick={() => openRoleModal(user)}
+                      class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold shadow-2xs transition-all duration-150"
+                    >
+                      <UserCog class="w-3.5 h-3.5" />
+                      <span>Atur Role Petugas</span>
+                    </button>
+                  {/if}
+                </div>
+              {/each}
+            {/if}
+          </div>
+        {:else}
+          <!-- TAMPILAN TABEL DESKTOP / TABLET (md ke atas) -->
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead
+                class="bg-slate-50/90 text-[11px] font-bold uppercase tracking-wider text-muted border-b border-slate-200"
+              >
+                <tr>
+                  <th class="px-4 sm:px-5 py-3.5">Pengguna</th>
+                  <th class="px-4 sm:px-5 py-3.5">Username & Email</th>
+                  <th class="px-4 sm:px-5 py-3.5">Role / Unit Tugas</th>
+                  <th class="px-4 sm:px-5 py-3.5">Status Akun</th>
+                  <th class="px-4 sm:px-5 py-3.5 text-right">Tindakan</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-200/80">
+                {#if loading && safeUsers.length === 0}
+                  {#each [1, 2, 3, 4] as n (n)}
+                    <tr class="animate-pulse motion-reduce:animate-none">
+                      <td class="px-5 py-4">
+                        <div class="flex items-center gap-3">
+                          <div class="w-9 h-9 rounded-xl bg-slate-200"></div>
+                          <div class="space-y-1.5">
+                            <div class="h-4 w-36 bg-slate-200 rounded"></div>
+                            <div class="h-3 w-28 bg-slate-100 rounded"></div>
+                          </div>
+                        </div>
+                      </td>
+                      <td class="px-5 py-4 space-y-1.5">
+                        <div class="h-3.5 w-24 bg-slate-200 rounded"></div>
+                        <div class="h-3 w-36 bg-slate-100 rounded"></div>
+                      </td>
+                      <td class="px-5 py-4"><div class="h-6 w-28 bg-slate-100 rounded-lg"></div></td>
+                      <td class="px-5 py-4"><div class="h-6 w-24 bg-slate-200 rounded-full"></div></td>
+                      <td class="px-5 py-4">
+                        <div class="h-8 w-24 bg-slate-100 rounded-full ml-auto"></div>
+                      </td>
+                    </tr>
+                  {/each}
+                {:else if visibleUsers.length === 0}
+                  <tr>
+                    <td colspan="5" class="px-5 py-8">
+                      <EmptyState
+                        title="Tidak ada akun ditemukan"
+                        desc="Ubah filter kategori atau kata kunci pencarian untuk melihat daftar akun."
+                      />
                     </td>
                   </tr>
-                {/each}
-              {/if}
-            </tbody>
-          </table>
-        </div>
+                {:else}
+                  {#each visibleUsers as item (item.raw.id_pengguna)}
+                    {@const user = item.raw}
+                    {@const roleMeta = getRoleMeta(user.role)}
+                    {@const RoleIcon = roleMeta.icon}
+                    {@const isVerified = item.verified}
+                    {@const isPasien = item.isPasien}
+                    <tr class="hover:bg-sky-50/35 transition-colors duration-150">
+                      <td class="px-4 sm:px-5 py-3.5">
+                        <div class="flex items-center gap-3">
+                          <div
+                            class="w-9 h-9 rounded-xl border font-heading font-bold text-xs flex items-center justify-center shrink-0 {roleMeta.avatarClass}"
+                          >
+                            {initialsOf(user.nama_lengkap)}
+                          </div>
+                          <div class="min-w-0">
+                            <p class="font-semibold text-ink truncate">{user.nama_lengkap || '—'}</p>
+                            <p class="text-xs text-muted font-mono">
+                              {#if isPasien}
+                                NIK: {user.nik || '—'}
+                              {:else}
+                                {user.nip ? `NIP: ${user.nip}` : 'Petugas Puskesmas'}
+                              {/if}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td class="px-4 sm:px-5 py-3.5">
+                        <p class="font-mono text-xs font-semibold text-[#0D4A8C]">
+                          @{user.username || '—'}
+                        </p>
+                        <p class="text-xs text-slate-600 break-all">{user.email || '—'}</p>
+                      </td>
+                      <td class="px-4 sm:px-5 py-3.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold {roleMeta.badgeClass}"
+                          >
+                            <RoleIcon class="w-3.5 h-3.5" />
+                            <span>{roleMeta.label}</span>
+                          </span>
+                          {#if user.poli}
+                            <span
+                              class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium"
+                            >
+                              {user.poli}
+                            </span>
+                          {/if}
+                          {#if user.nomor_str}
+                            <span
+                              class="px-2 py-0.5 rounded-md bg-indigo-50/70 text-indigo-700 font-mono text-[11px]"
+                            >
+                              {user.nomor_str}
+                            </span>
+                          {/if}
+                          {#if user.nomor_sika}
+                            <span
+                              class="px-2 py-0.5 rounded-md bg-emerald-50/70 text-emerald-700 font-mono text-[11px]"
+                            >
+                              {user.nomor_sika}
+                            </span>
+                          {/if}
+                        </div>
+                      </td>
+                      <td class="px-4 sm:px-5 py-3.5">
+                        {#if isVerified}
+                          <span
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold"
+                          >
+                            <BadgeCheck class="w-3.5 h-3.5" />
+                            <span>Terverifikasi</span>
+                          </span>
+                        {:else}
+                          <span
+                            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold"
+                          >
+                            <ShieldAlert class="w-3.5 h-3.5" />
+                            <span>Menunggu Verifikasi</span>
+                          </span>
+                        {/if}
+                      </td>
+                      <td class="px-4 sm:px-5 py-3.5 text-right">
+                        <div class="inline-flex items-center justify-end gap-2">
+                          {#if isPasien && !isVerified}
+                            {@const isVerifyingThis = verifyingUserId === user.id_pengguna}
+                            <button
+                              type="button"
+                              disabled={verifyingUserId !== null}
+                              onclick={() => handleVerifyPasien(user)}
+                              class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-60 disabled:cursor-wait"
+                            >
+                              {#if isVerifyingThis}
+                                <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                                <span>Memverifikasi...</span>
+                              {:else}
+                                <CheckCircle2 class="w-3.5 h-3.5" />
+                                <span>Verifikasi</span>
+                              {/if}
+                            </button>
+                          {:else if !isPasien}
+                            <button
+                              type="button"
+                              onclick={() => openRoleModal(user)}
+                              class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-xs font-semibold shadow-2xs transition-all duration-150"
+                            >
+                              <UserCog class="w-3.5 h-3.5" />
+                              <span>Atur Role</span>
+                            </button>
+                          {:else}
+                            <span
+                              class="text-xs font-medium text-slate-400"
+                              title="Role pasien tidak dapat diubah">—</span
+                            >
+                          {/if}
+                        </div>
+                      </td>
+                    </tr>
+                  {/each}
+                {/if}
+              </tbody>
+            </table>
+          </div>
+        {/if}
 
-        <div
-          class="px-4 sm:px-5 py-3 bg-slate-50/75 border-t border-slate-200/80 flex items-center justify-between text-xs text-muted"
-        >
-          <span>
-            Menampilkan <strong class="text-ink font-semibold">{filteredUsers.length}</strong> dari
-            <strong class="text-ink font-semibold">{safeUsers.length}</strong> akun terdaftar
-          </span>
-        </div>
+        {#if filteredUsers.length > 0}
+          <div
+            class="px-4 sm:px-5 py-3 bg-slate-50/75 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-muted"
+          >
+            <span>
+              Menampilkan <strong class="text-ink font-semibold">{visibleUsers.length}</strong> dari
+              <strong class="text-ink font-semibold">{filteredUsers.length}</strong> akun terdaftar
+            </span>
+
+            {#if hasMore}
+              <button
+                type="button"
+                onclick={() => {
+                  visibleLimit += PAGE_STEP;
+                }}
+                class="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200 bg-white hover:bg-sky-50 font-semibold text-[#0D4A8C] transition-colors"
+              >
+                <span>Muat Lebih Banyak ({filteredUsers.length - visibleUsers.length} lagi)</span>
+                <ChevronDown class="w-3.5 h-3.5" />
+              </button>
+            {/if}
+          </div>
+        {/if}
       </section>
 
       <RiwayatAkunPanel refreshKey={logRefreshKey} />
@@ -1695,8 +1747,8 @@
 <style>
   @keyframes bannerSlideIn {
     from {
-      opacity: 0;
-      transform: translateY(-6px);
+      opacity: 1;
+      transform: translateY(-4px);
     }
     to {
       opacity: 1;
