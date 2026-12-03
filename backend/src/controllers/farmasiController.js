@@ -247,9 +247,11 @@ const updateStokObat = async (req, res) => {
 
 const tambahObatBaru = async (req, res) => {
   const { nama_obat, jenis_obat, stok_tersedia, stok_minimum, satuan, poli } = req.body;
-  const poliObat = poli ? String(poli) : null;
-  if (poliObat && !['Poli Umum', 'Poli Gigi', 'Poli KIA'].includes(poliObat)) {
-    return res.status(400).json({ message: 'Poliklinik obat tidak valid.' });
+  const poliObat = String(poli || '').trim();
+  if (!['Poli Umum', 'Poli Gigi', 'Poli KIA'].includes(poliObat)) {
+    return res.status(400).json({
+      message: 'Poliklinik tujuan obat wajib dipilih (Poli Umum, Poli Gigi, atau Poli KIA).',
+    });
   }
 
   const namaBersih = String(nama_obat || '').trim();

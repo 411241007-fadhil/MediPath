@@ -132,7 +132,7 @@
     stok_tersedia: 50,
     stok_minimum: 10,
     satuan: 'Tablet',
-    poli: '',
+    poli: 'Poli Umum',
   };
 
   let activeTab = $state('resep');
@@ -564,6 +564,7 @@
       const res = await api.post('/farmasi/obat', {
         ...newObat,
         nama_obat: newObat.nama_obat.trim(),
+        poli: newObat.poli || 'Poli Umum',
         stok_tersedia: stokTersedia,
         stok_minimum: stokMinimum,
       });
@@ -664,7 +665,7 @@
         String(o.nama_obat || '').toLowerCase().includes(q) ||
         String(o.jenis_obat || '').toLowerCase().includes(q) ||
         String(o.satuan || '').toLowerCase().includes(q) ||
-        String(o.poli || '').toLowerCase().includes(q)
+        String(o.poli || 'poli umum').toLowerCase().includes(q)
       );
     });
   });
@@ -1404,6 +1405,7 @@
                   {@const isLow = isLowStok(obat)}
                   {@const customVal = customStokMap[obat.id_obat] ?? ''}
                   {@const isRestocking = restockingId === obat.id_obat}
+                  {@const poliLabel = obat.poli || 'Poli Umum'}
                   <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
                     <!-- Baris 1: Nama Obat & Alokasi Poli -->
                     <div class="flex items-start justify-between gap-2.5">
@@ -1423,11 +1425,11 @@
                       </div>
 
                       <span
-                        class="px-2 py-0.5 rounded-lg border text-[11px] font-semibold shrink-0 {obat.poli
-                          ? getPoliBadgeStyle(obat.poli)
-                          : 'bg-slate-50 border-slate-200 text-slate-600'}"
+                        class="px-2 py-0.5 rounded-lg border text-[11px] font-semibold shrink-0 {getPoliBadgeStyle(
+                          poliLabel
+                        )}"
                       >
-                        {obat.poli || 'Semua Poli'}
+                        {poliLabel}
                       </span>
                     </div>
 
@@ -1550,6 +1552,7 @@
                       {@const isLow = isLowStok(obat)}
                       {@const customVal = customStokMap[obat.id_obat] ?? ''}
                       {@const isRestocking = restockingId === obat.id_obat}
+                      {@const poliLabel = obat.poli || 'Poli Umum'}
                       <tr class="hover:bg-sky-50/35 transition-colors duration-150">
                         <td class="px-5 py-3.5 font-semibold text-ink">
                           <div class="flex items-center gap-2">
@@ -1565,11 +1568,11 @@
                         <td class="px-4 py-3.5 text-slate-600 whitespace-nowrap">{obat.jenis_obat}</td>
                         <td class="px-4 py-3.5 whitespace-nowrap">
                           <span
-                            class="px-2.5 py-1 rounded-lg border text-xs font-semibold {obat.poli
-                              ? getPoliBadgeStyle(obat.poli)
-                              : 'bg-slate-50 border-slate-200 text-slate-600'}"
+                            class="px-2.5 py-1 rounded-lg border text-xs font-semibold {getPoliBadgeStyle(
+                              poliLabel
+                            )}"
                           >
-                            {obat.poli || 'Semua Poli'}
+                            {poliLabel}
                           </span>
                         </td>
                         <td class="px-4 py-3.5 whitespace-nowrap">
@@ -1721,7 +1724,7 @@
                 Tambah Item Obat Baru
               </h2>
               <p class="text-xs text-sky-100/90 mt-0.5">
-                Obat baru langsung tersedia untuk peresepan dokter poliklinik
+                Obat baru langsung tersedia untuk peresepan dokter poliklinik tujuan
               </p>
             </div>
           </div>
@@ -1765,15 +1768,15 @@
 
             <div class="space-y-1.5">
               <label for="obat-poli" class="block text-xs font-bold text-[#072448]">
-                Alokasi Poliklinik
+                Alokasi Poliklinik <span class="text-rose-600">*</span>
               </label>
               <select
                 id="obat-poli"
+                required
                 disabled={savingObat}
                 bind:value={newObat.poli}
                 class="w-full min-h-[44px] rounded-xl border border-slate-300 bg-slate-50/60 focus:bg-white px-3.5 py-2.5 text-base sm:text-sm text-[#072448] focus:outline-none focus:ring-2 focus:ring-[#0D4A8C]/25 focus:border-[#0D4A8C] transition-all duration-200"
               >
-                <option value="">Semua Poli (Obat Umum)</option>
                 <option value="Poli Umum">Poli Umum</option>
                 <option value="Poli Gigi">Poli Gigi</option>
                 <option value="Poli KIA">Poli KIA</option>
@@ -1859,7 +1862,7 @@
                 : 'bg-rose-50/85 border-rose-200 text-rose-800'}"
             >
               <span class="font-semibold truncate">
-                {newObat.nama_obat.trim() || 'Item obat baru'} ({newObat.poli || 'Semua Poli'})
+                {newObat.nama_obat.trim() || 'Item obat baru'} ({newObat.poli || 'Poli Umum'})
               </span>
               <span class="inline-flex items-center gap-1 font-mono font-bold text-[11px] shrink-0">
                 {#if addStokAman}

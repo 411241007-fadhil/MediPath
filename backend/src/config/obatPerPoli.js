@@ -1,14 +1,13 @@
 // Migrasi ringan yang aman dijalankan berulang kali:
-//  1) menambah kolom obat.poli (NULL = obat umum, dipakai semua poli)
+//  1) memastikan kolom obat.poli tersedia dan memigrasikan baris lama (NULL/kosong) ke 'Poli Umum'
 //  2) mengisi katalog obat dasar per poliklinik bila namanya belum ada
 const pool = require('./database');
 
 const KATALOG = [
   // [nama_obat, jenis_obat, satuan, stok, stok_minimum, poli]
-  // Obat umum (semua poli)
-  ['Paracetamol 500 mg', 'Tablet', 'Tablet', 300, 50, null],
-  ['Amoxicillin 500 mg', 'Kapsul', 'Kapsul', 200, 40, null],
   // Poli Umum
+  ['Paracetamol 500 mg', 'Tablet', 'Tablet', 300, 50, 'Poli Umum'],
+  ['Amoxicillin 500 mg', 'Kapsul', 'Kapsul', 200, 40, 'Poli Umum'],
   ['Antasida DOEN', 'Tablet', 'Tablet', 200, 40, 'Poli Umum'],
   ['Cetirizine 10 mg', 'Tablet', 'Tablet', 150, 30, 'Poli Umum'],
   ['CTM 4 mg', 'Tablet', 'Tablet', 200, 40, 'Poli Umum'],
@@ -41,8 +40,11 @@ async function pastikanObatPerPoli() {
        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'obat' AND COLUMN_NAME = 'poli'`
     );
     if (Number(kolom[0].n) === 0) {
-      await pool.query("ALTER TABLE obat ADD COLUMN poli VARCHAR(30) NULL DEFAULT NULL");
+      await pool.query("ALTER TABLE obat ADD COLUMN poli VARCHAR(30) NOT NULL DEFAULT 'Poli Umum'");
+    } else {
+      await pool.query("UPDATE obat SET poli = 'Poli Umum' WHERE poli IS NULL OR TRIM(poli) = ''");
     }
+
     const [ada] = await pool.query('SELECT LOWER(nama_obat) AS n FROM obat');
     const sudah = new Set(ada.map((r) => r.n));
     for (const [nama, jenis, satuan, stok, min, poli] of KATALOG) {

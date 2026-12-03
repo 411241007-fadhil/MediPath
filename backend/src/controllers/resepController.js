@@ -2,12 +2,12 @@ const pool = require('../config/database');
 
 const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
 
-// FR-19: Tampilkan Informasi Stok Obat Terkini ke Dokter
+// FR-19: Tampilkan Informasi Stok Obat Terkini Khusus Poli Dokter
 const getStokObatDokter = async (req, res) => {
   try {
     const [rows] = await pool.query(
       `SELECT id_obat, nama_obat, jenis_obat, stok_tersedia, stok_minimum, satuan, poli, updated_at
-       FROM obat WHERE poli IS NULL OR poli = ? ORDER BY nama_obat ASC`,
+       FROM obat WHERE poli = ? ORDER BY nama_obat ASC`,
       [req.user.poli || 'Poli Umum']
     );
     return res.json(rows);
@@ -17,7 +17,7 @@ const getStokObatDokter = async (req, res) => {
   }
 };
 
-// FR-08, FR-09, FR-20, FR-21 & NFR-05: Simpan & Kirim Resep Digital dengan Validasi Stok
+// FR-08, FR-09, FR-20, FR-21 & NFR-05: Simpan & Kirim Resep Digital dengan Validasi Stok & Poli Ketat
 const kirimResepDigital = async (req, res) => {
   const { id_rekam_medis, items, catatan_resep_luar } = req.body;
   const poliDokter = req.user.poli || 'Poli Umum';
@@ -88,10 +88,12 @@ const kirimResepDigital = async (req, res) => {
         await conn.rollback();
         return res.status(404).json({ message: 'Data obat tidak ditemukan dalam sistem.' });
       }
-      if (obat.poli && obat.poli !== poliDokter) {
+      if (!obat.poli || obat.poli !== poliDokter) {
         await conn.rollback();
         return res.status(400).json({
-          message: `${obat.nama_obat} adalah obat khusus ${obat.poli} dan tidak dapat diresepkan dari poli Anda.`,
+          message: obat.poli
+            ? `${obat.nama_obat} adalah obat khusus ${obat.poli} dan tidak dapat diresepkan dari poli Anda.`
+            : `${obat.nama_obat} belum memiliki penetapan poliklinik dan tidak dapat diresepkan.`,
         });
       }
     }
