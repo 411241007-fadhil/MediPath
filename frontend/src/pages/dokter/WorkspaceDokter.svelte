@@ -1828,11 +1828,7 @@
                     <History class="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
                   </span>
                   <span>Riwayat Pemeriksaan Klinis Pasien</span>
-                </div>
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-[10px] font-semibold text-amber-800 shrink-0">
-                  <span class="live-dot shrink-0"></span>
-                  <span>Real Time</span>
-                </span>
+                </div>              
               </div>
 
               {#if riwayatLoading && riwayatKlinis.length === 0}
