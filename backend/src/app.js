@@ -14,24 +14,32 @@ app.set('trust proxy', 1);
 app.set('etag', 'weak');
 app.disable('x-powered-by');
 
+const LOCALHOST_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const NGROK_ORIGIN_RE = /^https:\/\/[a-z0-9-]+\.ngrok(-free)?\.(dev|app|io)$/;
+
 // CORS: izinkan localhost, domain tunnel ngrok, dan origin tambahan dari CORS_ORIGIN (pisahkan dengan koma).
-const originTambahan = (process.env.CORS_ORIGIN || '')
-  .split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
+const originTambahanSet = new Set(
+  (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean)
+);
+
 app.use(
   cors({
     origin(origin, callback) {
       if (
         !origin ||
-        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
-        /^https:\/\/[a-z0-9-]+\.ngrok(-free)?\.(dev|app|io)$/.test(origin) ||
-        originTambahan.includes(origin)
+        LOCALHOST_ORIGIN_RE.test(origin) ||
+        NGROK_ORIGIN_RE.test(origin) ||
+        originTambahanSet.has(origin)
       ) {
         return callback(null, true);
       }
       return callback(new Error('Origin tidak diizinkan oleh CORS.'));
     },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    maxAge: 86400,
   })
 );
 app.use(express.json({ limit: '100kb' }));
@@ -58,6 +66,9 @@ app.use('/api/farmasi', farmasiRoutes);
 app.use('/api', (req, res) => res.status(404).json({ message: 'Endpoint tidak ditemukan.' }));
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ message: 'Format JSON tidak valid.' });
+  }
   const status = err.status || err.statusCode || 500;
   if (status >= 500) console.error('Error tak tertangani:', err);
   return res.status(status).json({

@@ -37,8 +37,13 @@ const getResepMasuk = async (req, res) => {
         [idResepList]
       );
       for (const d of details) {
-        if (!itemsPerResep.has(d.id_resep)) itemsPerResep.set(d.id_resep, []);
-        itemsPerResep.get(d.id_resep).push({ ...d, is_resep_luar: toBool(d.is_resep_luar) ? 1 : 0 });
+        d.is_resep_luar = toBool(d.is_resep_luar) ? 1 : 0;
+        let list = itemsPerResep.get(d.id_resep);
+        if (!list) {
+          list = [];
+          itemsPerResep.set(d.id_resep, list);
+        }
+        list.push(d);
       }
     }
     for (const resep of resepRows) {
@@ -107,12 +112,14 @@ const konfirmasiPenyerahanObat = async (req, res) => {
     }
 
     const [details] = await conn.query(
-      'SELECT id_detail, id_obat, jumlah, jumlah_diserahkan, is_resep_luar FROM detail_resep WHERE id_resep = ?',
+      'SELECT id_detail, id_obat, jumlah, jumlah_diserahkan, is_resep_luar FROM detail_resep WHERE id_resep = ? ORDER BY id_detail ASC',
       [id]
     );
 
+    const internalItems = details.filter((item) => !toBool(item.is_resep_luar));
+    const hanyaResepLuar = details.length > 0 && internalItems.length === 0;
+
     // Obat puskesmas harus lebih dulu ditandai "Siap Diambil"; salinan resep luar boleh langsung diserahkan.
-    const hanyaResepLuar = details.length > 0 && details.every((item) => toBool(item.is_resep_luar));
     if (!hanyaResepLuar && !['Siap Diambil', 'Tidak Dapat Dipenuhi Sepenuhnya'].includes(resepRows[0].status_penyiapan)) {
       await conn.rollback();
       return res.status(409).json({
@@ -120,39 +127,58 @@ const konfirmasiPenyerahanObat = async (req, res) => {
       });
     }
 
-    for (const item of details) {
-      if (toBool(item.is_resep_luar)) continue;
+    if (internalItems.length > 0) {
+      const kebutuhanPerObat = new Map();
+      const rencanaSerah = [];
 
+      for (const item of internalItems) {
+        const qtySerah =
+          Number(item.jumlah_diserahkan) > 0 ? Number(item.jumlah_diserahkan) : Number(item.jumlah);
+        if (!Number.isInteger(qtySerah) || qtySerah < 1) {
+          await conn.rollback();
+          return res.status(400).json({ message: 'Jumlah obat pada resep tidak valid.' });
+        }
+        const idObat = Number(item.id_obat);
+        kebutuhanPerObat.set(idObat, (kebutuhanPerObat.get(idObat) || 0) + qtySerah);
+        rencanaSerah.push({ id_detail: item.id_detail, id_obat: idObat, qtySerah });
+      }
+
+      // Kunci seluruh baris obat yang terlibat dalam satu query terurut ID menaik untuk mencegah deadlock
+      const sortedObatIds = [...kebutuhanPerObat.keys()].sort((a, b) => a - b);
       const [obatRows] = await conn.query(
-        'SELECT nama_obat, stok_tersedia FROM obat WHERE id_obat = ? FOR UPDATE',
-        [item.id_obat]
+        'SELECT id_obat, nama_obat, stok_tersedia FROM obat WHERE id_obat IN (?) ORDER BY id_obat ASC FOR UPDATE',
+        [sortedObatIds]
       );
-      const obat = obatRows[0];
-      if (!obat) {
-        await conn.rollback();
-        return res.status(404).json({ message: 'Data obat pada resep tidak ditemukan di inventaris.' });
-      }
-      const qtySerah = Number(item.jumlah_diserahkan) > 0 ? Number(item.jumlah_diserahkan) : Number(item.jumlah);
-      if (!Number.isInteger(qtySerah) || qtySerah < 1) {
-        await conn.rollback();
-        return res.status(400).json({ message: 'Jumlah obat pada resep tidak valid.' });
+
+      const obatMap = new Map(obatRows.map((o) => [Number(o.id_obat), o]));
+      for (const idObat of sortedObatIds) {
+        const obat = obatMap.get(idObat);
+        if (!obat) {
+          await conn.rollback();
+          return res.status(404).json({ message: 'Data obat pada resep tidak ditemukan di inventaris.' });
+        }
+        const totalQty = kebutuhanPerObat.get(idObat);
+        if (Number(obat.stok_tersedia) < totalQty) {
+          await conn.rollback();
+          return res.status(400).json({
+            message: `Stok fisik ${obat.nama_obat} tidak mencukupi (${obat.stok_tersedia} tersisa) untuk diserahkan sebanyak ${totalQty}.`,
+          });
+        }
       }
 
-      if (Number(obat.stok_tersedia) < qtySerah) {
-        await conn.rollback();
-        return res.status(400).json({
-          message: `Stok fisik ${obat.nama_obat} tidak mencukupi (${obat.stok_tersedia} tersisa) untuk diserahkan sebanyak ${qtySerah}.`,
-        });
+      for (const idObat of sortedObatIds) {
+        await conn.query('UPDATE obat SET stok_tersedia = stok_tersedia - ? WHERE id_obat = ?', [
+          kebutuhanPerObat.get(idObat),
+          idObat,
+        ]);
       }
 
-      await conn.query('UPDATE obat SET stok_tersedia = stok_tersedia - ? WHERE id_obat = ?', [
-        qtySerah,
-        item.id_obat,
-      ]);
-      await conn.query('UPDATE detail_resep SET jumlah_diserahkan = ? WHERE id_detail = ?', [
-        qtySerah,
-        item.id_detail,
-      ]);
+      for (const item of rencanaSerah) {
+        await conn.query('UPDATE detail_resep SET jumlah_diserahkan = ? WHERE id_detail = ?', [
+          item.qtySerah,
+          item.id_detail,
+        ]);
+      }
     }
 
     await conn.query(
@@ -161,15 +187,14 @@ const konfirmasiPenyerahanObat = async (req, res) => {
     );
 
     await conn.commit();
-    const isSemuaResepLuar =
-      details.length > 0 && details.every((item) => toBool(item.is_resep_luar));
     return res.json({
-      message: isSemuaResepLuar
+      message: hanyaResepLuar
         ? 'Salinan resep luar dikonfirmasi telah diserahkan kepada pasien.'
         : 'Penyerahan obat dikonfirmasi. Stok obat telah dikurangi otomatis dan status pasien diperbarui menjadi Diserahkan.',
     });
   } catch (error) {
-    await conn.rollback();
+    await conn.rollback().catch(() => {});
+    console.error('Error konfirmasiPenyerahanObat:', error);
     return res.status(500).json({ message: 'Gagal memproses konfirmasi penyerahan obat.' });
   } finally {
     conn.release();
@@ -180,9 +205,12 @@ const konfirmasiPenyerahanObat = async (req, res) => {
 const getInventarisObat = async (req, res) => {
   try {
     const [obatList] = await pool.query(
-      'SELECT *, (stok_tersedia <= stok_minimum) AS is_stok_minimum FROM obat ORDER BY nama_obat ASC'
+      `SELECT id_obat, nama_obat, jenis_obat, stok_tersedia, stok_minimum, satuan, poli, updated_at,
+              (stok_tersedia <= stok_minimum) AS is_stok_minimum
+       FROM obat
+       ORDER BY nama_obat ASC`
     );
-    const stokMinimumAlert = obatList.filter((item) => item.stok_tersedia <= item.stok_minimum);
+    const stokMinimumAlert = obatList.filter((item) => Number(item.stok_tersedia) <= Number(item.stok_minimum));
     return res.json({ obatList, stokMinimumAlert });
   } catch (error) {
     console.error('Error getInventarisObat:', error);
@@ -224,7 +252,11 @@ const tambahObatBaru = async (req, res) => {
     return res.status(400).json({ message: 'Poliklinik obat tidak valid.' });
   }
 
-  if (!String(nama_obat || '').trim() || !String(jenis_obat || '').trim() || stok_tersedia === undefined || !String(satuan || '').trim()) {
+  const namaBersih = String(nama_obat || '').trim();
+  const jenisBersih = String(jenis_obat || '').trim();
+  const satuanBersih = String(satuan || '').trim();
+
+  if (!namaBersih || !jenisBersih || stok_tersedia === undefined || !satuanBersih) {
     return res.status(400).json({ message: 'Nama obat, jenis, stok awal, dan satuan wajib diisi.' });
   }
 
@@ -232,14 +264,20 @@ const tambahObatBaru = async (req, res) => {
     return res.status(400).json({ message: 'Stok awal harus bilangan bulat dan tidak boleh negatif.' });
   }
 
+  const hasCustomMin = stok_minimum !== undefined && stok_minimum !== null && String(stok_minimum).trim() !== '';
+  if (hasCustomMin && (!Number.isInteger(Number(stok_minimum)) || Number(stok_minimum) < 0)) {
+    return res.status(400).json({ message: 'Stok minimum harus bilangan bulat dan tidak boleh negatif.' });
+  }
+  const nilaiStokMin = hasCustomMin ? Number(stok_minimum) : 10;
+
   try {
-    const [dupe] = await pool.query('SELECT id_obat FROM obat WHERE LOWER(nama_obat) = LOWER(?) LIMIT 1', [String(nama_obat).trim()]);
+    const [dupe] = await pool.query('SELECT id_obat FROM obat WHERE nama_obat = ? LIMIT 1', [namaBersih]);
     if (dupe.length > 0) {
       return res.status(409).json({ message: 'Obat dengan nama tersebut sudah ada di inventaris. Ubah stoknya saja.' });
     }
     await pool.query(
       'INSERT INTO obat (nama_obat, jenis_obat, stok_tersedia, stok_minimum, satuan, poli) VALUES (?, ?, ?, ?, ?, ?)',
-      [String(nama_obat).trim(), String(jenis_obat).trim(), Number(stok_tersedia), Number(stok_minimum) >= 0 && stok_minimum !== undefined && stok_minimum !== '' ? Number(stok_minimum) : 10, String(satuan).trim(), poliObat]
+      [namaBersih, jenisBersih, Number(stok_tersedia), nilaiStokMin, satuanBersih, poliObat]
     );
     return res.status(201).json({ message: 'Data obat baru berhasil ditambahkan ke inventaris.' });
   } catch (error) {

@@ -102,7 +102,12 @@
   const clampedRatio = $derived(
     ratio === null ? null : Math.max(0, Math.min(100, Math.round(Number(ratio) || 0)))
   );
-  const numeric = $derived(Number.isFinite(Number(value)));
+  const numeric = $derived(
+    value !== null &&
+      typeof value !== 'boolean' &&
+      String(value).trim() !== '' &&
+      Number.isFinite(Number(value))
+  );
   const isInteractive = $derived(typeof onclick === 'function');
 
   const cardClass = $derived(
@@ -199,7 +204,7 @@
           aria-label="{clampedRatio} persen dari total"
         >
           <div
-            class="h-full rounded-full transition-[width] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none {featured
+            class="h-full rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none {featured
               ? 'bg-white'
               : t.on}"
             style="width: {clampedRatio}%"
@@ -287,7 +292,7 @@
           aria-label="{clampedRatio} persen dari total"
         >
           <div
-            class="h-full rounded-full transition-[width] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none {featured
+            class="h-full rounded-full transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none {featured
               ? 'bg-white'
               : t.on}"
             style="width: {clampedRatio}%"

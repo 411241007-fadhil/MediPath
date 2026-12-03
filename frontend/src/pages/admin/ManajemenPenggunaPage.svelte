@@ -41,6 +41,29 @@
   const POLL_INITIAL_DELAY_MS = 5000;
   const PAGE_STEP = 15;
 
+  const DEFAULT_ROLE_META = {
+    label: 'Pasien',
+    icon: Users,
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    avatarClass: 'bg-sky-50/80 text-[#0D4A8C] border-sky-200/70',
+  };
+
+  const ROLE_META_MAP = new Map(
+    ROLE_OPTIONS.map((opt) => [
+      opt.value.toLowerCase(),
+      {
+        label: opt.label,
+        icon: opt.icon,
+        badgeClass: opt.badgeClass,
+        avatarClass: opt.avatarClass,
+      },
+    ])
+  );
+
+  function getRoleMeta(role) {
+    return ROLE_META_MAP.get((role || '').toLowerCase()) || DEFAULT_ROLE_META;
+  }
+
   function portal(node) {
     document.body.appendChild(node);
     return {
@@ -60,13 +83,27 @@
     );
   }
 
-  function buildSignature(list) {
-    return `${list.length}:${list
-      .map(
-        (u) =>
-          `${u.id_pengguna}-${u.role}-${u.is_verified}-${u.poli || ''}-${u.nip || ''}-${u.nomor_str || ''}-${u.nomor_sika || ''}`
-      )
-      .join('|')}`;
+  function hasSamePayload(prev, next) {
+    if (prev === next) return true;
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) {
+      return false;
+    }
+    for (let i = 0; i < prev.length; i++) {
+      const a = prev[i];
+      const b = next[i];
+      if (
+        a.id_pengguna !== b.id_pengguna ||
+        a.role !== b.role ||
+        a.is_verified !== b.is_verified ||
+        (a.poli || '') !== (b.poli || '') ||
+        (a.nip || '') !== (b.nip || '') ||
+        (a.nomor_str || '') !== (b.nomor_str || '') ||
+        (a.nomor_sika || '') !== (b.nomor_sika || '')
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   const initialsOf = (nama) => inisialDari(nama, 'U');
@@ -86,10 +123,12 @@
   let visibleLimit = $state(PAGE_STEP);
   let logRefreshKey = $state(0);
   let isDesktop = $state(
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : false
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : false
   );
 
-  // State Modal Tambah Akun Petugas Baru (kosong secara default)
+  // State Modal Tambah Akun Petugas Baru
   let showAddModal = $state(false);
   let addModalVisible = $state(false);
   let submitting = $state(false);
@@ -126,7 +165,7 @@
 
   let activeController = null;
   let activeIsSilent = false;
-  let lastPayloadSignature = '';
+  let hasInitialFetch = false;
   let isDestroyed = false;
   let addModalTimer = null;
   let roleModalTimer = null;
@@ -217,7 +256,6 @@
     }, 240);
   }
 
-  // Kunci scroll halaman belakang secara halus tanpa menggeser lebar layar
   $effect(() => {
     const anyModalOpen = showAddModal || Boolean(roleModalUser);
     if (!anyModalOpen) return;
@@ -291,11 +329,10 @@
       }
 
       const nextData = Array.isArray(usersRes.data) ? usersRes.data : [];
-      const nextSignature = buildSignature(nextData);
-      const hasChanges = nextSignature !== lastPayloadSignature;
+      const hasChanges = !hasInitialFetch || !hasSamePayload(users, nextData);
 
       if (hasChanges) {
-        lastPayloadSignature = nextSignature;
+        hasInitialFetch = true;
         users = nextData;
       }
 
@@ -347,12 +384,15 @@
     isDestroyed = false;
     untrack(() => loadUsers(false, false));
 
-    const mq = window.matchMedia('(min-width: 768px)');
-    isDesktop = mq.matches;
+    const mq =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(min-width: 768px)')
+        : null;
+    if (mq) isDesktop = mq.matches;
     const onMqChange = (e) => {
       isDesktop = e.matches;
     };
-    mq.addEventListener('change', onMqChange);
+    mq?.addEventListener('change', onMqChange);
 
     let stopPolling = null;
     const delayTimer = setTimeout(() => {
@@ -368,7 +408,7 @@
       isDestroyed = true;
       clearTimeout(delayTimer);
       if (stopPolling) stopPolling();
-      mq.removeEventListener('change', onMqChange);
+      mq?.removeEventListener('change', onMqChange);
       clearAddTimers();
       clearRoleTimers();
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
@@ -385,57 +425,58 @@
 
   const safeUsers = $derived(Array.isArray(users) ? users : []);
 
-  const indexedUsers = $derived(
-    safeUsers.map((u) => {
+  const userSummary = $derived.by(() => {
+    const all = [];
+    const buckets = {
+      'belum-verifikasi': [],
+      pasien: [],
+      dokter: [],
+      apoteker: [],
+      admin_loket: [],
+    };
+
+    for (let i = 0; i < safeUsers.length; i++) {
+      const u = safeUsers[i];
       const roleLower = (u.role || '').toLowerCase();
       const verified = Number(u.is_verified) === 1;
+      const isPasien = roleLower === 'pasien';
       const searchHaystack = [u.nama_lengkap, u.username, u.email, u.nik, u.nip, u.poli]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
 
-      return {
+      const entry = {
         raw: u,
         roleLower,
         verified,
-        isPasien: roleLower === 'pasien',
+        isPasien,
         searchHaystack,
       };
-    })
-  );
 
-  const stats = $derived.by(() => {
-    let totalPasien = 0;
-    let pasienUnverified = 0;
-    let totalDokter = 0;
-    let totalApoteker = 0;
-    let totalAdmin = 0;
-
-    for (let i = 0; i < indexedUsers.length; i++) {
-      const item = indexedUsers[i];
-      if (item.roleLower === 'pasien') {
-        totalPasien++;
-        if (!item.verified) {
-          pasienUnverified++;
-        }
-      } else if (item.roleLower === 'dokter') {
-        totalDokter++;
-      } else if (item.roleLower === 'apoteker') {
-        totalApoteker++;
-      } else if (item.roleLower === 'admin_loket') {
-        totalAdmin++;
+      all.push(entry);
+      if (isPasien) {
+        buckets.pasien.push(entry);
+        if (!verified) buckets['belum-verifikasi'].push(entry);
+      } else if (buckets[roleLower]) {
+        buckets[roleLower].push(entry);
       }
     }
 
     return {
-      total: indexedUsers.length,
-      totalPasien,
-      pasienUnverified,
-      totalDokter,
-      totalApoteker,
-      totalAdmin,
+      all,
+      buckets,
+      stats: {
+        total: all.length,
+        totalPasien: buckets.pasien.length,
+        pasienUnverified: buckets['belum-verifikasi'].length,
+        totalDokter: buckets.dokter.length,
+        totalApoteker: buckets.apoteker.length,
+        totalAdmin: buckets.admin_loket.length,
+      },
     };
   });
+
+  const stats = $derived(userSummary.stats);
 
   const filterTabs = $derived([
     {
@@ -489,47 +530,22 @@
   ]);
 
   const filteredUsers = $derived.by(() => {
+    const baseList =
+      roleFilter === 'Semua' ? userSummary.all : userSummary.buckets[roleFilter] || [];
     const q = searchQuery.trim().toLowerCase();
+    if (!q) return baseList;
+
     const result = [];
-
-    for (let i = 0; i < indexedUsers.length; i++) {
-      const item = indexedUsers[i];
-      if (roleFilter === 'belum-verifikasi') {
-        if (!item.isPasien || item.verified) continue;
-      } else if (roleFilter !== 'Semua' && item.roleLower !== roleFilter) {
-        continue;
+    for (let i = 0; i < baseList.length; i++) {
+      if (baseList[i].searchHaystack.includes(q)) {
+        result.push(baseList[i]);
       }
-
-      if (q && !item.searchHaystack.includes(q)) {
-        continue;
-      }
-
-      result.push(item);
     }
-
     return result;
   });
 
   const visibleUsers = $derived(filteredUsers.slice(0, visibleLimit));
   const hasMore = $derived(filteredUsers.length > visibleLimit);
-
-  function getRoleMeta(role) {
-    const opt = getRoleOption(role);
-    if (opt) {
-      return {
-        label: opt.label,
-        icon: opt.icon,
-        badgeClass: opt.badgeClass,
-        avatarClass: opt.avatarClass,
-      };
-    }
-    return {
-      label: 'Pasien',
-      icon: Users,
-      badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
-      avatarClass: 'bg-sky-50/80 text-[#0D4A8C] border-sky-200/70',
-    };
-  }
 
   const activeAddRoleOption = $derived(form.role ? getRoleOption(form.role) : null);
   const ActiveAddRoleIcon = $derived(activeAddRoleOption?.icon || UserCog);
@@ -680,10 +696,11 @@
               : 'border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-sky-100/90 hover:border-sky-300 hover:-translate-y-0.5'}"
           >
             {#if justRefreshed && !refreshing}
-              <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
               <span>Real Time</span>
             {:else}
               <RefreshCw
+                aria-hidden="true"
                 class="w-4 h-4 text-[#0D4A8C] shrink-0 transition-transform duration-300 {refreshing
                   ? 'animate-spin motion-reduce:animate-none'
                   : ''}"
@@ -697,7 +714,7 @@
             onclick={openAddModal}
             class="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer whitespace-nowrap"
           >
-            <UserPlus class="w-4 h-4 shrink-0" />
+            <UserPlus class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Tambah Akun Petugas</span>
           </button>
         </div>
@@ -708,7 +725,7 @@
           role="alert"
           class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm flex items-center gap-2.5"
         >
-          <AlertCircle class="w-4 h-4 text-rose-600 shrink-0" />
+          <AlertCircle class="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
           <span>{apiError}</span>
         </div>
       {/if}
@@ -722,7 +739,7 @@
             <div
               class="w-11 h-11 rounded-2xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center shrink-0"
             >
-              <ShieldAlert class="w-5 h-5 text-amber-300" />
+              <ShieldAlert class="w-5 h-5 text-amber-300" aria-hidden="true" />
             </div>
             <div class="min-w-0">
               <p class="text-[11px] font-bold uppercase tracking-wider text-sky-200">
@@ -739,13 +756,13 @@
             onclick={() => handleSelectFilter('belum-verifikasi')}
             class="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white text-[#0D4A8C] hover:bg-sky-50 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-xs font-bold shadow-2xs transition-all duration-200 shrink-0"
           >
-            <CheckCircle2 class="w-4 h-4 text-amber-600 shrink-0" />
+            <CheckCircle2 class="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
             <span>Tinjau & Verifikasi</span>
           </button>
         </div>
       {/if}
 
-      <!-- 4 Kartu Ringkasan Pengguna (2 kolom di ponsel, 4 kolom di desktop) -->
+      <!-- 4 Kartu Ringkasan Pengguna -->
       <div class="grid grid-cols-1 min-[360px]:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         <StatCard
           label="Total Akun Sistem"
@@ -808,6 +825,7 @@
                 : 'bg-white text-slate-700 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40'}"
             >
               <Icon
+                aria-hidden="true"
                 class="w-3.5 h-3.5 shrink-0 transition-colors duration-200 {isActive ? 'text-white' : tab.idleIconClass}"
               />
               <span class="truncate">{tab.label}</span>
@@ -824,11 +842,13 @@
 
         <div class="relative w-full xl:w-80 shrink-0">
           <Search
+            aria-hidden="true"
             class="w-4 h-4 text-[#0D4A8C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
           />
           <input
             type="search"
             name="search_pengguna_sistem"
+            aria-label="Cari akun pengguna"
             autocomplete="off"
             bind:value={searchQuery}
             oninput={() => {
@@ -847,7 +867,7 @@
               aria-label="Hapus pencarian"
               class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
             >
-              <X class="w-3.5 h-3.5" />
+              <X class="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           {/if}
         </div>
@@ -921,14 +941,14 @@
                         <span
                           class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold"
                         >
-                          <BadgeCheck class="w-3 h-3" />
+                          <BadgeCheck class="w-3 h-3" aria-hidden="true" />
                           <span>Terverifikasi</span>
                         </span>
                       {:else}
                         <span
                           class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold"
                         >
-                          <ShieldAlert class="w-3 h-3" />
+                          <ShieldAlert class="w-3 h-3" aria-hidden="true" />
                           <span>Menunggu</span>
                         </span>
                       {/if}
@@ -948,7 +968,7 @@
                       <span
                         class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold {roleMeta.badgeClass}"
                       >
-                        <RoleIcon class="w-3 h-3" />
+                        <RoleIcon class="w-3 h-3" aria-hidden="true" />
                         <span>{roleMeta.label}</span>
                       </span>
                       {#if user.poli}
@@ -982,13 +1002,14 @@
                       type="button"
                       disabled={verifyingUserId !== null}
                       onclick={() => handleVerifyPasien(user)}
+                      aria-label="Verifikasi akun pasien {user.nama_lengkap || ''}"
                       class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-60 disabled:cursor-wait"
                     >
                       {#if isVerifyingThis}
-                        <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                        <Loader2 class="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                         <span>Memverifikasi...</span>
                       {:else}
-                        <CheckCircle2 class="w-3.5 h-3.5" />
+                        <CheckCircle2 class="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Verifikasi Akun Pasien</span>
                       {/if}
                     </button>
@@ -996,9 +1017,10 @@
                     <button
                       type="button"
                       onclick={() => openRoleModal(user)}
+                      aria-label="Atur role petugas {user.nama_lengkap || ''}"
                       class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold shadow-2xs transition-all duration-150"
                     >
-                      <UserCog class="w-3.5 h-3.5" />
+                      <UserCog class="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Atur Role Petugas</span>
                     </button>
                   {/if}
@@ -1092,7 +1114,7 @@
                           <span
                             class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold {roleMeta.badgeClass}"
                           >
-                            <RoleIcon class="w-3.5 h-3.5" />
+                            <RoleIcon class="w-3.5 h-3.5" aria-hidden="true" />
                             <span>{roleMeta.label}</span>
                           </span>
                           {#if user.poli}
@@ -1123,14 +1145,14 @@
                           <span
                             class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold"
                           >
-                            <BadgeCheck class="w-3.5 h-3.5" />
+                            <BadgeCheck class="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Terverifikasi</span>
                           </span>
                         {:else}
                           <span
                             class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold"
                           >
-                            <ShieldAlert class="w-3.5 h-3.5" />
+                            <ShieldAlert class="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Menunggu Verifikasi</span>
                           </span>
                         {/if}
@@ -1143,13 +1165,14 @@
                               type="button"
                               disabled={verifyingUserId !== null}
                               onclick={() => handleVerifyPasien(user)}
+                              aria-label="Verifikasi akun pasien {user.nama_lengkap || ''}"
                               class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-white text-xs font-semibold shadow-2xs transition-all duration-150 disabled:opacity-60 disabled:cursor-wait"
                             >
                               {#if isVerifyingThis}
-                                <Loader2 class="w-3.5 h-3.5 animate-spin" />
+                                <Loader2 class="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                                 <span>Memverifikasi...</span>
                               {:else}
-                                <CheckCircle2 class="w-3.5 h-3.5" />
+                                <CheckCircle2 class="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>Verifikasi</span>
                               {/if}
                             </button>
@@ -1157,9 +1180,10 @@
                             <button
                               type="button"
                               onclick={() => openRoleModal(user)}
+                              aria-label="Atur role petugas {user.nama_lengkap || ''}"
                               class="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] text-xs font-semibold shadow-2xs transition-all duration-150"
                             >
-                              <UserCog class="w-3.5 h-3.5" />
+                              <UserCog class="w-3.5 h-3.5" aria-hidden="true" />
                               <span>Atur Role</span>
                             </button>
                           {:else}
@@ -1195,8 +1219,8 @@
                 }}
                 class="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200 bg-white hover:bg-sky-50 font-semibold text-[#0D4A8C] transition-colors"
               >
-                <span>Muat Lebih Banyak ({filteredUsers.length - visibleUsers.length} lagi)</span>
-                <ChevronDown class="w-3.5 h-3.5" />
+                <span>Muat Lebih Banyak ({filteredUsers.length - visibleList.length} lagi)</span>
+                <ChevronDown class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             {/if}
           </div>
@@ -1208,7 +1232,7 @@
   </div>
 </div>
 
-<!-- MODAL: Tambah Akun Petugas Baru (Portal + Scroll Lock + Anti-Autofill + Role Kosong Awal) -->
+<!-- MODAL: Tambah Akun Petugas Baru -->
 {#if showAddModal}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div
@@ -1236,7 +1260,7 @@
           <div
             class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white/15 border border-white/25 text-white shadow-xs flex items-center justify-center shrink-0"
           >
-            <Plus class="w-5 h-5" strokeWidth={2.4} />
+            <Plus class="w-5 h-5" strokeWidth={2.4} aria-hidden="true" />
           </div>
           <div class="min-w-0">
             <span class="text-[11px] font-bold uppercase tracking-wider text-sky-200 block">
@@ -1261,7 +1285,7 @@
           aria-label="Tutup dialog"
           class="p-2 rounded-xl border border-white/15 bg-white/10 text-sky-100 hover:text-white hover:bg-white/20 active:scale-95 transition-all duration-150 shrink-0 disabled:opacity-50"
         >
-          <X class="w-5 h-5" />
+          <X class="w-5 h-5" aria-hidden="true" />
         </button>
       </div>
 
@@ -1305,7 +1329,7 @@
                         ? opt.activeIcon
                         : opt.idleIcon}"
                     >
-                      <Icon class="w-4 h-4" />
+                      <Icon class="w-4 h-4" aria-hidden="true" />
                     </span>
                     <div class="sm:hidden min-w-0">
                       <p class="text-xs font-bold text-ink truncate">{opt.label}</p>
@@ -1430,9 +1454,9 @@
                   class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-[#0D4A8C] transition-colors"
                 >
                   {#if showPassword}
-                    <EyeOff class="w-4 h-4" />
+                    <EyeOff class="w-4 h-4" aria-hidden="true" />
                   {:else}
-                    <Eye class="w-4 h-4" />
+                    <Eye class="w-4 h-4" aria-hidden="true" />
                   {/if}
                 </button>
               </div>
@@ -1528,11 +1552,11 @@
               : 'bg-slate-50 border-slate-200/90 text-slate-600'}"
           >
             <div class="flex items-center gap-2 min-w-0">
-              <ActiveAddRoleIcon class="w-4 h-4 shrink-0" />
+              <ActiveAddRoleIcon class="w-4 h-4 shrink-0" aria-hidden="true" />
               <span class="font-semibold truncate">
                 {form.nama_lengkap.trim() || 'Nama petugas baru'}
               </span>
-              <ArrowRight class="w-3.5 h-3.5 shrink-0 opacity-70" />
+              <ArrowRight class="w-3.5 h-3.5 shrink-0 opacity-70" aria-hidden="true" />
               {#if activeAddRoleOption}
                 <span class="font-bold">
                   {activeAddRoleOption.label}{form.role === 'dokter' && form.poli ? ` (${form.poli})` : ''}
@@ -1542,7 +1566,7 @@
               {/if}
             </div>
             <span class="inline-flex items-center gap-1 font-mono text-[11px] font-bold">
-              <Sparkles class="w-3 h-3" />
+              <Sparkles class="w-3 h-3" aria-hidden="true" />
               <span>Langsung Aktif</span>
             </span>
           </div>
@@ -1570,10 +1594,10 @@
               : 'bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7]'}"
           >
             {#if submitting}
-              <Loader2 class="w-4 h-4 animate-spin" />
+              <Loader2 class="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
               <span>Menyimpan...</span>
             {:else}
-              <Save class="w-4 h-4 shrink-0" />
+              <Save class="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Simpan Akun Petugas</span>
             {/if}
           </button>
@@ -1610,7 +1634,7 @@
           <div
             class="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0"
           >
-            <ShieldCheck class="w-5 h-5 text-white" />
+            <ShieldCheck class="w-5 h-5 text-white" aria-hidden="true" />
           </div>
           <div class="min-w-0">
             <span class="text-[11px] font-bold uppercase tracking-wider text-sky-200 block">
@@ -1630,7 +1654,7 @@
           aria-label="Tutup dialog"
           class="p-2 rounded-xl border border-white/15 bg-white/10 text-sky-100 hover:text-white hover:bg-white/20 transition-colors shrink-0 disabled:opacity-50"
         >
-          <X class="w-4 h-4" />
+          <X class="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -1731,10 +1755,10 @@
             class="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] text-white text-xs sm:text-sm font-semibold shadow-sm transition-all duration-200 disabled:opacity-60"
           >
             {#if savingRole}
-              <Loader2 class="w-4 h-4 animate-spin" />
+              <Loader2 class="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
               <span>Menyimpan...</span>
             {:else}
-              <Save class="w-4 h-4 shrink-0" />
+              <Save class="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Simpan Perubahan</span>
             {/if}
           </button>

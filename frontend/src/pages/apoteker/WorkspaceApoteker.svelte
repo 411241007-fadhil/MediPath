@@ -44,6 +44,10 @@
 
   const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
 
+  function isLowStok(obat) {
+    return Number(obat?.stok_tersedia) <= Number(obat?.stok_minimum || 10);
+  }
+
   function isAbortError(err) {
     return (
       err?.name === 'AbortError' ||
@@ -52,28 +56,62 @@
     );
   }
 
-  function buildResepSignature(list) {
-    return `${list.length}:${list
-      .map((r) => {
-        const items = Array.isArray(r.items) ? r.items : [];
-        const itemsSig = items
-          .map(
-            (it) =>
-              `${it.id_detail}:${it.jumlah}:${it.stok_tersedia}:${toBool(it.is_resep_luar) ? 1 : 0}`
-          )
-          .join(',');
-        return `${r.id_resep}-${r.status_penyiapan}-${r.no_antrean}-${r.catatan_resep_luar || ''}[${itemsSig}]`;
-      })
-      .join('|')}`;
+  function hasSameResepPayload(prev, next) {
+    if (prev === next) return true;
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) {
+      return false;
+    }
+    for (let i = 0; i < prev.length; i++) {
+      const a = prev[i];
+      const b = next[i];
+      if (
+        a.id_resep !== b.id_resep ||
+        a.status_penyiapan !== b.status_penyiapan ||
+        a.no_antrean !== b.no_antrean ||
+        (a.catatan_resep_luar || '') !== (b.catatan_resep_luar || '')
+      ) {
+        return false;
+      }
+      const itemsA = Array.isArray(a.items) ? a.items : [];
+      const itemsB = Array.isArray(b.items) ? b.items : [];
+      if (itemsA.length !== itemsB.length) return false;
+      for (let j = 0; j < itemsA.length; j++) {
+        const ia = itemsA[j];
+        const ib = itemsB[j];
+        if (
+          ia.id_detail !== ib.id_detail ||
+          Number(ia.jumlah) !== Number(ib.jumlah) ||
+          Number(ia.stok_tersedia) !== Number(ib.stok_tersedia) ||
+          toBool(ia.is_resep_luar) !== toBool(ib.is_resep_luar)
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
-  function buildObatSignature(list) {
-    return `${list.length}:${list
-      .map(
-        (o) =>
-          `${o.id_obat}-${o.nama_obat}-${o.jenis_obat}-${o.stok_tersedia}-${o.stok_minimum}-${o.satuan}-${o.poli || ''}`
-      )
-      .join('|')}`;
+  function hasSameObatPayload(prev, next) {
+    if (prev === next) return true;
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) {
+      return false;
+    }
+    for (let i = 0; i < prev.length; i++) {
+      const a = prev[i];
+      const b = next[i];
+      if (
+        a.id_obat !== b.id_obat ||
+        a.nama_obat !== b.nama_obat ||
+        a.jenis_obat !== b.jenis_obat ||
+        Number(a.stok_tersedia) !== Number(b.stok_tersedia) ||
+        Number(a.stok_minimum) !== Number(b.stok_minimum) ||
+        a.satuan !== b.satuan ||
+        (a.poli || '') !== (b.poli || '')
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   function getResepStepIndex(status) {
@@ -118,6 +156,11 @@
   let processingId = $state(null);
   let restockingId = $state(null);
 
+  let actionLock = false;
+  let restockLock = false;
+  let saveObatLock = false;
+  let editObatLock = false;
+
   // Input jumlah tambah stok bebas per id_obat
   let customStokMap = $state({});
 
@@ -136,8 +179,7 @@
 
   let activeController = null;
   let activeIsSilent = false;
-  let lastResepSignature = '';
-  let lastObatSignature = '';
+  let hasInitialFetch = false;
   let isDestroyed = false;
   let addModalTimer = null;
   let editModalTimer = null;
@@ -222,18 +264,15 @@
       const nextResep = Array.isArray(resepRes.data) ? resepRes.data : [];
       const nextObat = Array.isArray(obatRes.data?.obatList) ? obatRes.data.obatList : [];
 
-      const nextResepSig = buildResepSignature(nextResep);
-      const nextObatSig = buildObatSignature(nextObat);
-
-      if (nextResepSig !== lastResepSignature) {
-        lastResepSignature = nextResepSig;
+      if (!hasInitialFetch || !hasSameResepPayload(resepList, nextResep)) {
         resepList = nextResep;
       }
 
-      if (nextObatSig !== lastObatSignature) {
-        lastObatSignature = nextObatSig;
+      if (!hasInitialFetch || !hasSameObatPayload(obatList, nextObat)) {
         obatList = nextObat;
       }
+
+      hasInitialFetch = true;
 
       if (isManualRefresh) {
         justRefreshed = true;
@@ -278,7 +317,14 @@
     const delayTimer = setTimeout(() => {
       if (!isDestroyed) {
         stopPolling = mulaiPolling(async (signal) => {
-          if (showAddObat || editingObat || processingId !== null || restockingId !== null) {
+          if (
+            showAddObat ||
+            editingObat ||
+            actionLock ||
+            restockLock ||
+            processingId !== null ||
+            restockingId !== null
+          ) {
             return;
           }
           await loadFarmasiData(true, false, signal);
@@ -379,7 +425,8 @@
   });
 
   async function handleUpdateStatusResep(resep, statusBaru) {
-    if (processingId !== null) return;
+    if (actionLock || processingId !== null) return;
+    actionLock = true;
     processingId = resep.id_resep;
     try {
       const res = await api.patch(`/farmasi/resep/${resep.id_resep}/status`, {
@@ -394,28 +441,31 @@
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal memperbarui status penyiapan resep.');
     } finally {
+      actionLock = false;
       processingId = null;
     }
   }
 
   async function handleSerahkanObat(resep) {
-    if (processingId !== null) return;
+    if (actionLock || processingId !== null) return;
+    actionLock = true;
+
     const items = Array.isArray(resep.items) ? resep.items : [];
     const isSemuaResepLuar = items.length > 0 && items.every((it) => toBool(it.is_resep_luar));
 
-    const agreed = await confirm({
-      title: isSemuaResepLuar ? 'Konfirmasi Salinan Resep Luar' : 'Konfirmasi Penyerahan Obat',
-      message: isSemuaResepLuar
-        ? `Konfirmasi penyerahan salinan resep luar untuk pasien ${resep.nama_pasien} (${resep.no_antrean})? Tidak ada pengurangan stok obat puskesmas.`
-        : `Konfirmasi penyerahan obat untuk pasien ${resep.nama_pasien} (${resep.no_antrean})? Stok obat pada inventaris farmasi akan otomatis berkurang sesuai resep internal.`,
-      confirmText: isSemuaResepLuar ? 'Ya, Selesaikan Resep Luar' : 'Ya, Serahkan Obat',
-      cancelText: 'Batal',
-    });
-
-    if (!agreed) return;
-
-    processingId = resep.id_resep;
     try {
+      const agreed = await confirm({
+        title: isSemuaResepLuar ? 'Konfirmasi Salinan Resep Luar' : 'Konfirmasi Penyerahan Obat',
+        message: isSemuaResepLuar
+          ? `Konfirmasi penyerahan salinan resep luar untuk pasien ${resep.nama_pasien} (${resep.no_antrean})? Tidak ada pengurangan stok obat puskesmas.`
+          : `Konfirmasi penyerahan obat untuk pasien ${resep.nama_pasien} (${resep.no_antrean})? Stok obat pada inventaris farmasi akan otomatis berkurang sesuai resep internal.`,
+        confirmText: isSemuaResepLuar ? 'Ya, Selesaikan Resep Luar' : 'Ya, Serahkan Obat',
+        cancelText: 'Batal',
+      });
+
+      if (!agreed) return;
+
+      processingId = resep.id_resep;
       const res = await api.post(`/farmasi/resep/${resep.id_resep}/serahkan`);
       toast.success(
         res.data?.message ||
@@ -428,18 +478,20 @@
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal mengonfirmasi penyerahan obat.');
     } finally {
+      actionLock = false;
       processingId = null;
     }
   }
 
   async function handleTambahStok(obat, jumlahInput) {
-    if (restockingId !== null) return;
-    const tambahan = Number(jumlahInput);
-    if (!tambahan || tambahan <= 0) {
+    if (restockLock || restockingId !== null) return;
+    const tambahan = Math.floor(Number(jumlahInput));
+    if (!Number.isFinite(tambahan) || tambahan <= 0) {
       toast.warning('Masukkan jumlah penambahan stok minimal 1 unit.', 'Jumlah Tidak Valid');
       return;
     }
 
+    restockLock = true;
     restockingId = obat.id_obat;
     const stokBaru = Number(obat.stok_tersedia) + tambahan;
     try {
@@ -447,7 +499,8 @@
         stok_tersedia: stokBaru,
         stok_minimum: Number(obat.stok_minimum || 10),
       });
-      customStokMap = { ...customStokMap, [obat.id_obat]: '' };
+      const { [obat.id_obat]: _cleared, ...restMap } = customStokMap;
+      customStokMap = restMap;
       toast.success(
         `Stok ${obat.nama_obat} bertambah +${tambahan} ${obat.satuan} (Total kini: ${stokBaru} ${obat.satuan}).`,
         'Stok Obat Ditambahkan'
@@ -456,18 +509,28 @@
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal memperbarui stok obat.');
     } finally {
+      restockLock = false;
       restockingId = null;
     }
   }
 
   async function handleSaveEditObat(e) {
     e.preventDefault();
-    if (!editingObat || updatingObat) return;
+    if (!editingObat || updatingObat || editObatLock) return;
+
+    const stokTersedia = Number(editingObat.stok_tersedia);
+    const stokMinimum = Number(editingObat.stok_minimum);
+    if (!Number.isFinite(stokTersedia) || stokTersedia < 0 || !Number.isFinite(stokMinimum) || stokMinimum < 1) {
+      toast.warning('Stok tersedia minimal 0 dan batas minimum minimal 1 unit.', 'Nilai Stok Tidak Valid');
+      return;
+    }
+
+    editObatLock = true;
     updatingObat = true;
     try {
       const res = await api.patch(`/farmasi/obat/${editingObat.id_obat}`, {
-        stok_tersedia: Number(editingObat.stok_tersedia),
-        stok_minimum: Number(editingObat.stok_minimum),
+        stok_tersedia: stokTersedia,
+        stok_minimum: stokMinimum,
       });
       const namaObat = editingObat.nama_obat;
       closeEditObatModal(true);
@@ -479,20 +542,30 @@
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal menyimpan perubahan stok obat.');
     } finally {
+      editObatLock = false;
       updatingObat = false;
     }
   }
 
   async function handleCreateObat(e) {
     e.preventDefault();
-    if (!newObat.nama_obat.trim() || savingObat) return;
+    if (!newObat.nama_obat.trim() || savingObat || saveObatLock) return;
+
+    const stokTersedia = Number(newObat.stok_tersedia);
+    const stokMinimum = Number(newObat.stok_minimum);
+    if (!Number.isFinite(stokTersedia) || stokTersedia < 0 || !Number.isFinite(stokMinimum) || stokMinimum < 1) {
+      toast.warning('Stok awal minimal 0 dan batas minimum minimal 1 unit.', 'Nilai Stok Tidak Valid');
+      return;
+    }
+
+    saveObatLock = true;
     savingObat = true;
     try {
       const res = await api.post('/farmasi/obat', {
         ...newObat,
         nama_obat: newObat.nama_obat.trim(),
-        stok_tersedia: Number(newObat.stok_tersedia),
-        stok_minimum: Number(newObat.stok_minimum),
+        stok_tersedia: stokTersedia,
+        stok_minimum: stokMinimum,
       });
       const namaBaru = newObat.nama_obat.trim();
       closeAddObatModal(true);
@@ -505,6 +578,7 @@
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal menambahkan item obat baru.');
     } finally {
+      saveObatLock = false;
       savingObat = false;
     }
   }
@@ -528,15 +602,22 @@
       }
     }
 
-    const menipis = safeObatList.filter(
-      (o) => Number(o.stok_tersedia) <= Number(o.stok_minimum || 10)
-    );
+    const menipis = [];
+    const menipisParts = [];
+    for (let i = 0; i < safeObatList.length; i++) {
+      const o = safeObatList[i];
+      if (isLowStok(o)) {
+        menipis.push(o);
+        menipisParts.push(`${o.nama_obat} (sisa ${o.stok_tersedia} ${o.satuan})`);
+      }
+    }
 
     return {
       perluDisiapkan,
       siapDiambil,
       selesai,
       menipis,
+      menipisSummary: menipisParts.join(', '),
     };
   });
 
@@ -576,8 +657,7 @@
   const filteredObatList = $derived.by(() => {
     const q = obatSearch.trim().toLowerCase();
     return safeObatList.filter((o) => {
-      const isLow = Number(o.stok_tersedia) <= Number(o.stok_minimum || 10);
-      if (obatStockFilter === 'menipis' && !isLow) return false;
+      if (obatStockFilter === 'menipis' && !isLowStok(o)) return false;
 
       if (!q) return true;
       return (
@@ -679,10 +759,11 @@
           : 'border-sky-200/90 bg-sky-50/80 text-[#0D4A8C] hover:bg-sky-100/90 hover:border-sky-300'}"
       >
         {#if justRefreshed && !refreshing}
-          <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" />
+          <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
           <span>Real Time</span>
         {:else}
           <RefreshCw
+            aria-hidden="true"
             class="w-4 h-4 text-[#0D4A8C] shrink-0 {refreshing || loading
               ? 'animate-spin motion-reduce:animate-none'
               : ''}"
@@ -750,14 +831,14 @@
           <div
             class="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0"
           >
-            <AlertTriangle class="w-4 h-4" />
+            <AlertTriangle class="w-4 h-4" aria-hidden="true" />
           </div>
           <div class="min-w-0">
             <p class="text-[11px] font-bold uppercase tracking-wider text-rose-700">
               Peringatan Stok Minimum ({stats.menipis.length} Item)
             </p>
             <p class="leading-relaxed mt-0.5 text-rose-900">
-              {stats.menipis.map((o) => `${o.nama_obat} (sisa ${o.stok_tersedia} ${o.satuan})`).join(', ')}
+              {stats.menipisSummary}
             </p>
           </div>
         </div>
@@ -789,7 +870,7 @@
             ? 'bg-[#072448] text-white border-[#072448] shadow-xs'
             : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:bg-sky-50/60 hover:border-sky-300 hover:text-[#0D4A8C]'}"
         >
-          <Pill class="w-4 h-4 shrink-0 {activeTab === 'resep' ? 'text-sky-300' : 'text-[#0D4A8C]'}" />
+          <Pill class="w-4 h-4 shrink-0 {activeTab === 'resep' ? 'text-sky-300' : 'text-[#0D4A8C]'}" aria-hidden="true" />
           <span class="truncate">Resep Masuk</span>
           <span
             class="px-1.5 sm:px-2 py-0.5 rounded-md font-mono text-[11px] tabular-nums shrink-0 {activeTab ===
@@ -809,7 +890,7 @@
             ? 'bg-[#0D4A8C] text-white border-[#0D4A8C] shadow-xs'
             : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:bg-sky-50/60 hover:border-sky-300 hover:text-[#0D4A8C]'}"
         >
-          <Package class="w-4 h-4 shrink-0 {activeTab === 'stok' ? 'text-sky-200' : 'text-[#0284C7]'}" />
+          <Package class="w-4 h-4 shrink-0 {activeTab === 'stok' ? 'text-sky-200' : 'text-[#0284C7]'}" aria-hidden="true" />
           <span class="truncate">Stok Obat</span>
           <span
             class="px-1.5 sm:px-2 py-0.5 rounded-md font-mono text-[11px] tabular-nums shrink-0 {activeTab ===
@@ -850,7 +931,7 @@
                       ? tab.activeClass
                       : 'bg-white text-slate-700 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40'}"
                   >
-                    <Icon class="w-3.5 h-3.5 shrink-0 {active ? 'text-white' : tab.idleIcon}" />
+                    <Icon class="w-3.5 h-3.5 shrink-0 {active ? 'text-white' : tab.idleIcon}" aria-hidden="true" />
                     <span class="truncate">{tab.label}</span>
                     <span
                       class="px-1.5 py-0.5 rounded-md font-mono text-[11px] tabular-nums shrink-0 {active
@@ -865,6 +946,7 @@
 
               <div class="relative w-full xl:w-80">
                 <Search
+                  aria-hidden="true"
                   class="w-4 h-4 text-[#0D4A8C] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 />
                 <input
@@ -889,7 +971,7 @@
                     aria-label="Hapus pencarian resep"
                     class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                   >
-                    <X class="w-3.5 h-3.5" />
+                    <X class="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 {/if}
               </div>
@@ -913,7 +995,7 @@
                   }}
                   class="inline-flex items-center gap-1 font-bold text-[#0D4A8C] hover:underline"
                 >
-                  <RotateCcw class="w-3 h-3" />
+                  <RotateCcw class="w-3 h-3" aria-hidden="true" />
                   <span>Reset Pencarian</span>
                 </button>
               </div>
@@ -949,7 +1031,7 @@
                   }}
                   class="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors"
                 >
-                  <RotateCcw class="w-3.5 h-3.5" />
+                  <RotateCcw class="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Tampilkan Semua Resep</span>
                 </button>
               {/if}
@@ -991,7 +1073,7 @@
 
                         <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted pt-0.5">
                           <span class="inline-flex items-center gap-1 min-w-0">
-                            <Stethoscope class="w-3.5 h-3.5 text-[#0D4A8C] shrink-0" />
+                            <Stethoscope class="w-3.5 h-3.5 text-[#0D4A8C] shrink-0" aria-hidden="true" />
                             <strong class="text-slate-700 font-semibold truncate">{resep.nama_dokter}</strong>
                           </span>
                           <span
@@ -1117,14 +1199,15 @@
                         <button
                           type="button"
                           disabled={isBusy}
+                          aria-busy={isBusy}
                           onclick={() => handleSerahkanObat(resep)}
                           class="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-2xs transition-all disabled:opacity-60"
                         >
                           {#if isBusy}
-                            <Loader2 class="w-4 h-4 animate-spin shrink-0" />
+                            <Loader2 class="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0" aria-hidden="true" />
                             <span>Memproses...</span>
                           {:else}
-                            <FileCheck2 class="w-4 h-4 shrink-0" />
+                            <FileCheck2 class="w-4 h-4 shrink-0" aria-hidden="true" />
                             <span>Serahkan Salinan Resep & Selesaikan</span>
                           {/if}
                         </button>
@@ -1132,14 +1215,15 @@
                         <button
                           type="button"
                           disabled={isBusy}
+                          aria-busy={isBusy}
                           onclick={() => handleUpdateStatusResep(resep, 'Siap Diambil')}
                           class="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0D4A8C] hover:bg-[#072448] active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-2xs transition-all disabled:opacity-60"
                         >
                           {#if isBusy}
-                            <Loader2 class="w-4 h-4 animate-spin shrink-0" />
+                            <Loader2 class="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0" aria-hidden="true" />
                             <span>Memperbarui Status...</span>
                           {:else}
-                            <PackageCheck class="w-4 h-4 shrink-0" />
+                            <PackageCheck class="w-4 h-4 shrink-0" aria-hidden="true" />
                             <span>Tandai Siap Diambil</span>
                           {/if}
                         </button>
@@ -1147,14 +1231,15 @@
                         <button
                           type="button"
                           disabled={isBusy}
+                          aria-busy={isBusy}
                           onclick={() => handleSerahkanObat(resep)}
                           class="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold shadow-sm transition-all disabled:opacity-60"
                         >
                           {#if isBusy}
-                            <Loader2 class="w-4 h-4 animate-spin shrink-0" />
+                            <Loader2 class="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0" aria-hidden="true" />
                             <span>Memproses Penyerahan...</span>
                           {:else}
-                            <CheckCircle2 class="w-4 h-4 shrink-0" />
+                            <CheckCircle2 class="w-4 h-4 shrink-0" aria-hidden="true" />
                             <span>Serahkan Obat ke Pasien</span>
                           {/if}
                         </button>
@@ -1164,7 +1249,7 @@
                     <div
                       class="pt-3 border-t border-slate-100 flex items-center gap-2 text-xs font-bold text-emerald-700"
                     >
-                      <CheckCircle2 class="w-4 h-4 shrink-0" />
+                      <CheckCircle2 class="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span>
                         {semuaLuar
                           ? 'Salinan resep luar telah diserahkan ke pasien (tanpa potong stok puskesmas)'
@@ -1197,7 +1282,7 @@
                   class="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200 bg-white hover:bg-sky-50 font-semibold text-[#0D4A8C] transition-colors"
                 >
                   <span>Muat Lebih Banyak ({filteredResepList.length - visibleResepList.length} lagi)</span>
-                  <ChevronDown class="w-3.5 h-3.5" />
+                  <ChevronDown class="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               {/if}
             </div>
@@ -1252,6 +1337,7 @@
 
               <div class="relative w-full sm:w-64">
                 <Search
+                  aria-hidden="true"
                   class="w-4 h-4 text-[#0D4A8C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 />
                 <input
@@ -1276,7 +1362,7 @@
                     aria-label="Hapus pencarian obat"
                     class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                   >
-                    <X class="w-3.5 h-3.5" />
+                    <X class="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                 {/if}
               </div>
@@ -1286,7 +1372,7 @@
                 onclick={openAddObatModal}
                 class="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs font-semibold whitespace-nowrap shadow-sm hover:shadow transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
               >
-                <PlusCircle class="w-4 h-4 shrink-0" />
+                <PlusCircle class="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Tambah Obat Baru</span>
               </button>
             </div>
@@ -1315,7 +1401,7 @@
                 </div>
               {:else}
                 {#each visibleObatList as obat (obat.id_obat)}
-                  {@const isLow = Number(obat.stok_tersedia) <= Number(obat.stok_minimum || 10)}
+                  {@const isLow = isLowStok(obat)}
                   {@const customVal = customStokMap[obat.id_obat] ?? ''}
                   {@const isRestocking = restockingId === obat.id_obat}
                   <div class="p-4 space-y-3 hover:bg-sky-50/35 transition-colors">
@@ -1367,7 +1453,7 @@
                         onclick={() => openEditObatModal(obat)}
                         class="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-200 bg-amber-50/90 hover:bg-amber-600 hover:border-amber-600 hover:text-white text-xs font-semibold text-amber-800 whitespace-nowrap active:scale-95 transition-all shrink-0"
                       >
-                        <SlidersHorizontal class="w-3.5 h-3.5 shrink-0" />
+                        <SlidersHorizontal class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>Atur Stok</span>
                       </button>
                     </div>
@@ -1395,16 +1481,18 @@
                       <button
                         type="button"
                         disabled={isRestocking}
+                        aria-busy={isRestocking}
                         onclick={() => handleTambahStok(obat, customVal)}
                         class="min-h-[38px] inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-xl bg-[#0D4A8C] hover:bg-[#072448] text-white text-xs font-semibold whitespace-nowrap active:scale-95 transition-all disabled:opacity-60"
                       >
-                        <Plus class="w-3.5 h-3.5 shrink-0" />
+                        <Plus class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>Tambah</span>
                       </button>
                       {#each [10, 50] as qty (qty)}
                         <button
                           type="button"
                           disabled={isRestocking}
+                          aria-busy={isRestocking}
                           onclick={() => handleTambahStok(obat, qty)}
                           class="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/80 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white text-xs font-mono tabular-nums font-bold text-[#0D4A8C] active:scale-95 transition-all disabled:opacity-60"
                         >
@@ -1459,7 +1547,7 @@
                     </tr>
                   {:else}
                     {#each visibleObatList as obat (obat.id_obat)}
-                      {@const isLow = Number(obat.stok_tersedia) <= Number(obat.stok_minimum || 10)}
+                      {@const isLow = isLowStok(obat)}
                       {@const customVal = customStokMap[obat.id_obat] ?? ''}
                       {@const isRestocking = restockingId === obat.id_obat}
                       <tr class="hover:bg-sky-50/35 transition-colors duration-150">
@@ -1502,6 +1590,7 @@
                           <div class="inline-flex items-center gap-1.5">
                             <input
                               type="number"
+                              inputmode="numeric"
                               min="1"
                               aria-label="Jumlah tambah stok {obat.nama_obat}"
                               value={customVal}
@@ -1520,10 +1609,11 @@
                             <button
                               type="button"
                               disabled={isRestocking}
+                              aria-busy={isRestocking}
                               onclick={() => handleTambahStok(obat, customVal)}
                               class="min-h-[34px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0D4A8C] hover:bg-[#072448] text-white text-xs font-semibold whitespace-nowrap active:scale-95 transition-all disabled:opacity-60"
                             >
-                              <Plus class="w-3.5 h-3.5 shrink-0" />
+                              <Plus class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                               <span>Tambah</span>
                             </button>
                             <span class="text-slate-300 mx-0.5">|</span>
@@ -1531,6 +1621,7 @@
                               <button
                                 type="button"
                                 disabled={isRestocking}
+                                aria-busy={isRestocking}
                                 onclick={() => handleTambahStok(obat, qty)}
                                 class="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-sky-200/90 bg-sky-50/80 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white text-[11px] font-mono tabular-nums font-bold text-[#0D4A8C] active:scale-95 transition-all disabled:opacity-60"
                               >
@@ -1545,7 +1636,7 @@
                             onclick={() => openEditObatModal(obat)}
                             class="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50/80 hover:bg-amber-600 hover:border-amber-600 hover:text-white text-xs font-semibold text-amber-800 whitespace-nowrap active:scale-95 transition-all"
                           >
-                            <SlidersHorizontal class="w-3.5 h-3.5 shrink-0" />
+                            <SlidersHorizontal class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                             <span>Atur Stok</span>
                           </button>
                         </td>
@@ -1579,7 +1670,7 @@
                   class="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200 bg-white hover:bg-sky-50 font-semibold text-[#0D4A8C] transition-colors"
                 >
                   <span>Muat Lebih Banyak ({filteredObatList.length - visibleObatList.length} lagi)</span>
-                  <ChevronDown class="w-3.5 h-3.5" />
+                  <ChevronDown class="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               {/if}
             </div>
@@ -1617,7 +1708,7 @@
             <div
               class="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white/15 border border-white/25 text-white shadow-xs flex items-center justify-center shrink-0"
             >
-              <PlusCircle class="w-5 h-5" />
+              <PlusCircle class="w-5 h-5" aria-hidden="true" />
             </div>
             <div class="min-w-0">
               <span class="text-[11px] font-bold uppercase tracking-wider text-sky-200 block">
@@ -1641,7 +1732,7 @@
             aria-label="Tutup dialog"
             class="p-2 rounded-xl border border-white/15 bg-white/10 text-sky-100 hover:text-white hover:bg-white/20 active:scale-95 transition-all duration-150 shrink-0"
           >
-            <X class="w-5 h-5" />
+            <X class="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
@@ -1772,10 +1863,10 @@
               </span>
               <span class="inline-flex items-center gap-1 font-mono font-bold text-[11px] shrink-0">
                 {#if addStokAman}
-                  <Sparkles class="w-3.5 h-3.5" />
+                  <Sparkles class="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Stok Awal Aman</span>
                 {:else}
-                  <ShieldAlert class="w-3.5 h-3.5" />
+                  <ShieldAlert class="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Langsung Status Menipis</span>
                 {/if}
               </span>
@@ -1796,13 +1887,14 @@
             <button
               type="submit"
               disabled={savingObat}
+              aria-busy={savingObat}
               class="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow transition-all duration-200 disabled:opacity-60"
             >
               {#if savingObat}
-                <Loader2 class="w-4 h-4 animate-spin" />
+                <Loader2 class="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 <span>Menyimpan...</span>
               {:else}
-                <Save class="w-4 h-4" />
+                <Save class="w-4 h-4" aria-hidden="true" />
                 <span>Simpan Item Obat</span>
               {/if}
             </button>
@@ -1840,7 +1932,7 @@
             <div
               class="w-10 h-10 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0"
             >
-              <SlidersHorizontal class="w-5 h-5 text-white" />
+              <SlidersHorizontal class="w-5 h-5 text-white" aria-hidden="true" />
             </div>
             <div class="min-w-0">
               <span class="text-[11px] font-bold uppercase tracking-wider text-sky-200 block">
@@ -1861,7 +1953,7 @@
             aria-label="Tutup dialog"
             class="p-2 rounded-xl border border-white/15 bg-white/10 text-sky-100 hover:text-white hover:bg-white/20 transition-colors shrink-0"
           >
-            <X class="w-4 h-4" />
+            <X class="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -1930,13 +2022,14 @@
             <button
               type="submit"
               disabled={updatingObat}
+              aria-busy={updatingObat}
               class="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] text-white text-xs sm:text-sm font-semibold shadow-sm transition-all duration-200"
             >
               {#if updatingObat}
-                <Loader2 class="w-4 h-4 animate-spin" />
+                <Loader2 class="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                 <span>Menyimpan...</span>
               {:else}
-                <Save class="w-4 h-4" />
+                <Save class="w-4 h-4" aria-hidden="true" />
                 <span>Simpan Perubahan</span>
               {/if}
             </button>

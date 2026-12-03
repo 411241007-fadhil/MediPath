@@ -31,6 +31,8 @@
   import { scrollToEl, scrollBoxTo } from '../../lib/scroll.js';
   import StatusBadge from '../../components/StatusBadge.svelte';
 
+  const POLL_INTERVAL_MS = 3000;
+  const POLL_INITIAL_DELAY_MS = 5000;
   const DEFAULT_CATATAN_RESEP_LUAR = 'Stok obat puskesmas kosong/menipis, mohon ditebus di apotek luar';
   const SENT_RESEP_STORAGE_KEY = 'medipath_sent_resep_meta';
 
@@ -46,7 +48,64 @@
     '3 x 1 bila demam/nyeri',
   ];
 
+  const tanggalFormatter = new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+
   const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
+
+  function isAbortError(err) {
+    return (
+      err?.name === 'AbortError' ||
+      err?.name === 'CanceledError' ||
+      err?.code === 'ERR_CANCELED'
+    );
+  }
+
+  function hasSameAntreanPayload(prev, next) {
+    if (prev === next) return true;
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) {
+      return false;
+    }
+    for (let i = 0; i < prev.length; i++) {
+      const a = prev[i];
+      const b = next[i];
+      if (
+        a.id_pendaftaran !== b.id_pendaftaran ||
+        a.status_antrean !== b.status_antrean ||
+        a.id_rekam_medis !== b.id_rekam_medis ||
+        a.id_resep !== b.id_resep ||
+        (a.status_penyiapan || '') !== (b.status_penyiapan || '') ||
+        (a.keluhan_awal || '') !== (b.keluhan_awal || '') ||
+        (a.diagnosis || '') !== (b.diagnosis || '')
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasSameObatPayload(prev, next) {
+    if (prev === next) return true;
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) {
+      return false;
+    }
+    for (let i = 0; i < prev.length; i++) {
+      const a = prev[i];
+      const b = next[i];
+      if (
+        a.id_obat !== b.id_obat ||
+        a.nama_obat !== b.nama_obat ||
+        Number(a.stok_tersedia) !== Number(b.stok_tersedia) ||
+        (a.satuan || '') !== (b.satuan || '')
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   function loadSentResepMap() {
     try {
@@ -65,9 +124,14 @@
   let patientSwitching = $state(false);
   let riwayatKlinis = $state([]);
   let loading = $state(true);
+  let refreshing = $state(false);
+  let justRefreshed = $state(false);
 
   let savingRm = $state(false);
   let sendingResep = $state(false);
+  let saveRmLock = false;
+  let sendResepLock = false;
+  let resepItemSeq = 0;
 
   let savedRekamMedisId = $state(null);
   let savedRmSnapshot = $state(null);
@@ -76,6 +140,14 @@
   let apiError = $state('');
   let stokAlert = $state(null);
   let sentResepMap = $state(loadSentResepMap());
+
+  let activeController = null;
+  let activeIsSilent = false;
+  let hasInitialFetch = false;
+  let isDestroyed = false;
+  let switchTimer = null;
+  let syncedBadgeTimer = null;
+  const riwayatCache = new Map();
 
   // Elemen untuk independent smooth scrolling antara sidebar kiri & panel kanan
   let rightPaneEl = $state(null);
@@ -154,6 +226,11 @@
   function selectPatient(pasien, animate = true) {
     const isDifferent = pasien && selectedPasien?.id_pendaftaran !== pasien.id_pendaftaran;
 
+    if (switchTimer) {
+      clearTimeout(switchTimer);
+      switchTimer = null;
+    }
+
     const resetOrScrollRightPane = () => {
       const pane = rightPaneEl;
       if (!pane) return;
@@ -166,14 +243,17 @@
 
     if (animate && isDifferent) {
       patientSwitching = true;
-      setTimeout(() => {
+      switchTimer = setTimeout(() => {
+        switchTimer = null;
+        if (isDestroyed) return;
         applyPatientData(pasien);
         resetOrScrollRightPane();
         requestAnimationFrame(() => {
-          patientSwitching = false;
+          if (!isDestroyed) patientSwitching = false;
         });
       }, 130);
     } else {
+      patientSwitching = false;
       applyPatientData(pasien);
       if (isDifferent) resetOrScrollRightPane();
     }
@@ -206,22 +286,79 @@
     }
   }
 
-  async function loadWorkspaceData(preserveSelection = true, silent = false) {
+  async function loadWorkspaceData(
+    preserveSelection = true,
+    silent = false,
+    isManualRefresh = false,
+    externalSignal = null
+  ) {
+    if (isDestroyed) return;
+
+    if (silent && (refreshing || (activeController && !activeIsSilent))) {
+      return;
+    }
+    if (isManualRefresh && refreshing) return;
+
+    if (activeController) {
+      activeController.abort();
+    }
+
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    activeController = controller;
+    activeIsSilent = silent;
+    const startedAt = Date.now();
+
+    if (isManualRefresh) {
+      refreshing = true;
+      justRefreshed = false;
+      if (syncedBadgeTimer) {
+        clearTimeout(syncedBadgeTimer);
+        syncedBadgeTimer = null;
+      }
+    }
+
     if (!silent) {
       loading = true;
       apiError = '';
     }
+
     try {
       const [antreanRes, obatRes] = await Promise.all([
-        api.get('/rekam-medis/antrean-poli'),
-        api.get('/resep/stok-obat'),
+        api.get('/rekam-medis/antrean-poli', { signal: controller.signal }),
+        api.get('/resep/stok-obat', { signal: controller.signal }),
       ]);
+
+      if (isDestroyed || controller.signal.aborted) return;
+
+      if (isManualRefresh) {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < 340) {
+          await new Promise((resolve) => setTimeout(resolve, 340 - elapsed));
+        }
+        if (isDestroyed || controller.signal.aborted) return;
+      }
 
       const listAntrean = Array.isArray(antreanRes.data) ? antreanRes.data : [];
       const listObat = Array.isArray(obatRes.data) ? obatRes.data : [];
 
-      antreanPoli = listAntrean;
-      obatList = listObat;
+      if (!hasInitialFetch || !hasSameAntreanPayload(antreanPoli, listAntrean)) {
+        antreanPoli = listAntrean;
+      }
+      if (!hasInitialFetch || !hasSameObatPayload(obatList, listObat)) {
+        obatList = listObat;
+      }
+      hasInitialFetch = true;
+
+      if (apiError) apiError = '';
 
       const currentSelected = selectedPasien;
       if (listAntrean.length > 0) {
@@ -247,18 +384,56 @@
       } else {
         selectedPasien = null;
       }
+
+      if (isManualRefresh) {
+        justRefreshed = true;
+        syncedBadgeTimer = setTimeout(() => {
+          justRefreshed = false;
+          syncedBadgeTimer = null;
+        }, 1400);
+      }
     } catch (err) {
+      if (isDestroyed || isAbortError(err)) return;
       if (!silent) {
         apiError = err.response?.data?.message || 'Gagal memuat data poliklinik.';
       }
     } finally {
-      if (!silent) loading = false;
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (activeController === controller) {
+        activeController = null;
+        activeIsSilent = false;
+        if (!isDestroyed) {
+          if (!silent) loading = false;
+          if (isManualRefresh) refreshing = false;
+        }
+      }
     }
   }
 
   $effect(() => {
-    untrack(() => loadWorkspaceData(false, false));
-    return mulaiPolling(() => loadWorkspaceData(true, true));
+    isDestroyed = false;
+    untrack(() => loadWorkspaceData(false, false, false));
+
+    let stopPolling = null;
+    const delayTimer = setTimeout(() => {
+      if (!isDestroyed) {
+        stopPolling = mulaiPolling(
+          (signal) => loadWorkspaceData(true, true, false, signal),
+          POLL_INTERVAL_MS
+        );
+      }
+    }, POLL_INITIAL_DELAY_MS);
+
+    return () => {
+      isDestroyed = true;
+      clearTimeout(delayTimer);
+      if (stopPolling) stopPolling();
+      if (switchTimer) clearTimeout(switchTimer);
+      if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
+      if (activeController) activeController.abort();
+    };
   });
 
   const idPasienTerpilih = $derived(selectedPasien?.id_pasien);
@@ -269,24 +444,38 @@
       riwayatKlinis = [];
       return;
     }
-    let active = true;
+
+    if (riwayatCache.has(idPasien)) {
+      riwayatKlinis = riwayatCache.get(idPasien);
+    } else {
+      riwayatKlinis = [];
+    }
+
+    const controller = new AbortController();
     api
-      .get(`/rekam-medis/riwayat/${idPasien}`)
+      .get(`/rekam-medis/riwayat/${idPasien}`, { signal: controller.signal })
       .then((res) => {
-        if (active) riwayatKlinis = Array.isArray(res.data) ? res.data : [];
+        if (controller.signal.aborted || isDestroyed) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        riwayatCache.set(idPasien, list);
+        riwayatKlinis = list;
       })
-      .catch(() => {
-        if (active) riwayatKlinis = [];
+      .catch((err) => {
+        if (controller.signal.aborted || isDestroyed || isAbortError(err)) return;
+        if (!riwayatCache.has(idPasien)) {
+          riwayatKlinis = [];
+        }
       });
+
     return () => {
-      active = false;
+      controller.abort();
     };
   });
 
   // TAHAP 1 (MOD-03): Simpan Catatan Pemeriksaan & Rekam Medis
   async function handleSimpanRekamMedis(e) {
     e.preventDefault();
-    if (!selectedPasien || savingRm) return;
+    if (!selectedPasien || savingRm || saveRmLock) return;
     rmFeedback = '';
 
     if (sudahKirimResep) {
@@ -319,6 +508,7 @@
     const rawHasil = pemeriksaan.hasil_pemeriksaan.trim();
     const hasilFinal = rawHasil.startsWith('[TD:') ? rawHasil : `${vitalPrefix}\n${rawHasil}`;
 
+    saveRmLock = true;
     savingRm = true;
     try {
       const res = await api.post('/rekam-medis/simpan', {
@@ -339,14 +529,18 @@
       savedRekamMedisId = idRm;
       savedRmSnapshot = buildRmSnapshot(pemeriksaan);
       rmFeedback = msg;
+      if (selectedPasien?.id_pasien) {
+        riwayatCache.delete(selectedPasien.id_pasien);
+      }
       toast.success(msg, 'Rekam Medis Tersimpan');
-      await loadWorkspaceData(true, true);
+      await loadWorkspaceData(true, true, false);
       if (selectedPasien?.id_rekam_medis) {
         savedRekamMedisId = selectedPasien.id_rekam_medis;
       }
     } catch (err) {
       toast.error(err.response?.data?.message || 'Gagal menyimpan catatan rekam medis.');
     } finally {
+      saveRmLock = false;
       savingRm = false;
     }
   }
@@ -368,6 +562,7 @@
     resepItems = [
       ...resepItems,
       {
+        _uid: ++resepItemSeq,
         id_obat: defaultObat ? String(defaultObat.id_obat) : '',
         nama_obat: defaultObat ? defaultObat.nama_obat : '',
         jumlah: 10,
@@ -384,7 +579,7 @@
     const nextItems = resepItems.map((item, idx) => {
       if (idx !== index) return item;
       if (field === 'id_obat') {
-        const found = obatList.find((o) => String(o.id_obat) === String(value));
+        const found = obatMap.get(String(value));
         return {
           ...item,
           id_obat: String(value),
@@ -413,7 +608,7 @@
 
   async function handleKirimResepDigital(e) {
     e.preventDefault();
-    if (!selectedPasien || sendingResep) return;
+    if (!selectedPasien || sendingResep || sendResepLock) return;
     stokAlert = null;
     resepFeedback = '';
 
@@ -435,6 +630,7 @@
       ? pemeriksaan.catatan_resep_luar.trim() || DEFAULT_CATATAN_RESEP_LUAR
       : pemeriksaan.catatan_resep_luar.trim() || null;
 
+    sendResepLock = true;
     sendingResep = true;
     try {
       const res = await api.post('/resep/kirim', {
@@ -474,7 +670,7 @@
       resepFeedback = msg;
       resepItems = [];
       toast.success(msg, isSemuaResepLuar ? 'Resep Luar Tercatat' : 'Resep Digital Terkirim');
-      await loadWorkspaceData(false, true);
+      await loadWorkspaceData(false, true, false);
     } catch (err) {
       const errData = err.response?.data;
       if (errData?.code === 'STOK_TIDAK_MENCUKUPI') {
@@ -487,13 +683,46 @@
         toast.error(errData?.message || 'Gagal mengirim resep digital ke apotek.');
       }
     } finally {
+      sendResepLock = false;
       sendingResep = false;
     }
   }
 
   const safeAntreanPoli = $derived(Array.isArray(antreanPoli) ? antreanPoli : []);
-  const antreanAktif = $derived(safeAntreanPoli.filter((p) => p.status_antrean !== 'Selesai'));
-  const antreanSelesai = $derived(safeAntreanPoli.filter((p) => p.status_antrean === 'Selesai'));
+
+  const antreanSummary = $derived.by(() => {
+    const aktif = [];
+    const selesai = [];
+    let menungguCount = 0;
+    let diperiksaCount = 0;
+
+    for (let i = 0; i < safeAntreanPoli.length; i++) {
+      const p = safeAntreanPoli[i];
+      if (p.status_antrean === 'Selesai') {
+        selesai.push(p);
+      } else {
+        aktif.push(p);
+        if (p.status_antrean === 'Menunggu') {
+          menungguCount++;
+        } else if (p.status_antrean === 'Dipanggil' || p.status_antrean === 'Diperiksa') {
+          diperiksaCount++;
+        }
+      }
+    }
+
+    return {
+      aktif,
+      selesai,
+      menungguCount,
+      diperiksaCount,
+      selesaiCount: selesai.length,
+    };
+  });
+
+  const antreanAktif = $derived(antreanSummary.aktif);
+  const antreanSelesai = $derived(antreanSummary.selesai);
+  const obatMap = $derived(new Map(obatList.map((o) => [String(o.id_obat), o])));
+
   const sudahKirimResep = $derived(Boolean(selectedPasien?.id_resep));
   const resepMeta = $derived(selectedPasien ? sentResepMap[selectedPasien.id_pendaftaran] || {} : {});
 
@@ -533,9 +762,9 @@
   }
 
   function formatTanggal(val) {
-    return val
-      ? new Date(val).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
-      : '-';
+    if (!val) return '-';
+    const dt = new Date(val);
+    return Number.isNaN(dt.getTime()) ? String(val) : tanggalFormatter.format(dt);
   }
 </script>
 
@@ -552,7 +781,7 @@
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <span class="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-tealMed">
-            <Activity class="w-3.5 h-3.5 heartbeat-icon shrink-0" />
+            <Activity class="w-3.5 h-3.5 heartbeat-icon shrink-0" aria-hidden="true" />
             <span>Ruang Pemeriksaan • {user?.poli || 'Poli Umum'}</span>
           </span>
           <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-semibold text-muted">
@@ -567,13 +796,23 @@
 
       <button
         type="button"
-        onclick={() => loadWorkspaceData(true, false)}
-        disabled={loading}
-        aria-busy={loading}
-        class="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-tealMed/50 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] shadow-2xs shrink-0 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] disabled:opacity-70"
+        onclick={() => loadWorkspaceData(true, false, true)}
+        disabled={refreshing}
+        aria-busy={refreshing}
+        class="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border text-xs sm:text-sm font-semibold active:scale-[0.98] shadow-2xs shrink-0 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer disabled:opacity-75 disabled:cursor-wait {justRefreshed
+          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50 hover:border-tealMed/50 hover:-translate-y-0.5'}"
       >
-        <RefreshCw class="w-4 h-4 text-tealMed shrink-0 {loading ? 'animate-spin' : ''}" />
-        <span>Perbarui Antrean Poli</span>
+        {#if justRefreshed && !refreshing}
+          <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+          <span>Real Time</span>
+        {:else}
+          <RefreshCw
+            aria-hidden="true"
+            class="w-4 h-4 text-tealMed shrink-0 {refreshing ? 'animate-spin motion-reduce:animate-none' : ''}"
+          />
+          <span>{refreshing ? 'Menyegarkan...' : 'Perbarui Antrean Poli'}</span>
+        {/if}
       </button>
     </div>
 
@@ -582,7 +821,7 @@
         role="alert"
         class="shrink-0 p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm flex items-center gap-2.5"
       >
-        <AlertCircle class="w-4 h-4 text-rose-600 shrink-0" />
+        <AlertCircle class="w-4 h-4 text-rose-600 shrink-0" aria-hidden="true" />
         <span>{apiError}</span>
       </div>
     {/if}
@@ -590,14 +829,14 @@
     {#if loading && safeAntreanPoli.length === 0}
       <div class="flex-1 grid grid-cols-1 lg:grid-cols-[minmax(320px,360px)_minmax(0,1fr)] gap-4 lg:gap-5">
         <div
-          class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 space-y-3 animate-pulse"
+          class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 space-y-3 animate-pulse motion-reduce:animate-none"
         >
           <div class="h-5 w-40 bg-slate-200 rounded-lg"></div>
           <div class="h-20 bg-slate-100 rounded-2xl"></div>
           <div class="h-20 bg-slate-100 rounded-2xl"></div>
         </div>
         <div
-          class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 space-y-4 animate-pulse"
+          class="bg-white border border-slate-200/90 rounded-3xl p-5 sm:p-6 space-y-4 animate-pulse motion-reduce:animate-none"
         >
           <div class="h-28 bg-slate-200 rounded-2xl"></div>
           <div class="h-44 bg-slate-100 rounded-2xl"></div>
@@ -618,7 +857,7 @@
                 compact
                 tone="amber"
                 label="Menunggu"
-                value={antreanAktif.filter((p) => p.status_antrean === 'Menunggu').length}
+                value={antreanSummary.menungguCount}
               />
             </div>
             <div class="min-w-0 transition-transform duration-200 hover:-translate-y-0.5">
@@ -626,11 +865,11 @@
                 compact
                 tone="aqua"
                 label="Diperiksa"
-                value={antreanAktif.filter((p) => ['Dipanggil', 'Diperiksa'].includes(p.status_antrean)).length}
+                value={antreanSummary.diperiksaCount}
               />
             </div>
             <div class="min-w-0 transition-transform duration-200 hover:-translate-y-0.5">
-              <StatCard compact tone="emerald" label="Selesai" value={antreanSelesai.length} />
+              <StatCard compact tone="emerald" label="Selesai" value={antreanSummary.selesaiCount} />
             </div>
           </div>
 
@@ -638,7 +877,7 @@
           <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
             <div class="px-4 sm:px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-slate-50/60">
               <div class="flex items-center gap-2 min-w-0">
-                <Stethoscope class="w-4 h-4 text-tealMed shrink-0" />
+                <Stethoscope class="w-4 h-4 text-tealMed shrink-0" aria-hidden="true" />
                 <h2 class="font-heading font-bold text-sm sm:text-base text-ink truncate">
                   Menunggu / Diperiksa
                 </h2>
@@ -704,7 +943,7 @@
                 class="px-4 sm:px-5 py-3 border-b border-slate-200/80 flex items-center justify-between gap-2 bg-emerald-50/50"
               >
                 <div class="flex items-center gap-2 min-w-0">
-                  <CheckCircle2 class="w-3.5 h-3.5 text-emeraldMed shrink-0" />
+                  <CheckCircle2 class="w-3.5 h-3.5 text-emeraldMed shrink-0" aria-hidden="true" />
                   <h2 class="font-heading font-bold text-xs uppercase tracking-wider text-emerald-900 truncate">
                     Selesai Diperiksa
                   </h2>
@@ -768,7 +1007,7 @@
                   <span
                     class="w-7 h-7 rounded-xl bg-tealMed text-white flex items-center justify-center shrink-0 shadow-2xs"
                   >
-                    <FileText class="w-3.5 h-3.5" />
+                    <FileText class="w-3.5 h-3.5" aria-hidden="true" />
                   </span>
                   <div class="min-w-0">
                     <p class="text-xs font-bold text-ink truncate">1. Pemeriksaan & Rekam Medis</p>
@@ -777,7 +1016,7 @@
                     </p>
                   </div>
                 </div>
-                <ChevronRight class="w-4 h-4 text-tealMed shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+                <ChevronRight class="w-4 h-4 text-tealMed shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
               </button>
 
               <button
@@ -789,7 +1028,7 @@
                   <span
                     class="w-7 h-7 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-2xs"
                   >
-                    <Pill class="w-3.5 h-3.5" />
+                    <Pill class="w-3.5 h-3.5" aria-hidden="true" />
                   </span>
                   <div class="min-w-0">
                     <p class="text-xs font-bold text-ink truncate">2. Resep Digital & Stok</p>
@@ -798,7 +1037,7 @@
                     </p>
                   </div>
                 </div>
-                <ChevronRight class="w-4 h-4 text-sky-600 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+                <ChevronRight class="w-4 h-4 text-sky-600 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
               </button>
 
               <button
@@ -810,14 +1049,14 @@
                   <span
                     class="w-7 h-7 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-2xs"
                   >
-                    <History class="w-3.5 h-3.5" />
+                    <History class="w-3.5 h-3.5" aria-hidden="true" />
                   </span>
                   <div class="min-w-0">
                     <p class="text-xs font-bold text-ink truncate">3. Riwayat Klinis ({riwayatKlinis.length})</p>
                     <p class="text-[10px] text-amber-800 font-semibold">Kunjungan sebelumnya</p>
                   </div>
                 </div>
-                <ChevronRight class="w-4 h-4 text-amber-700 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+                <ChevronRight class="w-4 h-4 text-amber-700 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden="true" />
               </button>
             </div>
           {/if}
@@ -852,7 +1091,7 @@
                 onclick={() => scrollToSection(tahap1El)}
                 class="min-h-[38px] min-w-0 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl bg-tealMed-light/80 hover:bg-tealMed-light text-tealMed text-[11px] font-bold transition-colors active:scale-[0.98]"
               >
-                <FileText class="w-3.5 h-3.5 shrink-0" />
+                <FileText class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span class="truncate">1. Medis{savedRekamMedisId ? ' ✓' : ''}</span>
               </button>
               <button
@@ -860,7 +1099,7 @@
                 onclick={() => scrollToSection(tahap2El)}
                 class="min-h-[38px] min-w-0 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100/80 text-sky-700 text-[11px] font-bold transition-colors active:scale-[0.98]"
               >
-                <Pill class="w-3.5 h-3.5 shrink-0" />
+                <Pill class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span class="truncate">2. Resep{sudahKirimResep ? ' ✓' : ''}</span>
               </button>
               <button
@@ -868,7 +1107,7 @@
                 onclick={() => scrollToSection(riwayatEl)}
                 class="min-h-[38px] min-w-0 inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100/80 text-amber-800 text-[11px] font-bold transition-colors active:scale-[0.98]"
               >
-                <History class="w-3.5 h-3.5 shrink-0" />
+                <History class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span class="truncate">3. Riwayat ({riwayatKlinis.length})</span>
               </button>
             </nav>
@@ -930,7 +1169,7 @@
                       <div
                         class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/15 border border-white/30 flex items-center justify-center shadow-inner"
                       >
-                        <User class="w-5 h-5 sm:w-6 sm:h-6 text-sky-100" />
+                        <User class="w-5 h-5 sm:w-6 sm:h-6 text-sky-100" aria-hidden="true" />
                       </div>
                       <span
                         aria-hidden="true"
@@ -945,7 +1184,7 @@
                         <span
                           class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-sky-400/20 border border-sky-300/30 font-mono text-xs font-extrabold tracking-wide text-sky-100 shrink-0 whitespace-nowrap"
                         >
-                          <Activity class="w-3.5 h-3.5 text-emerald-300 heartbeat-icon" />
+                          <Activity class="w-3.5 h-3.5 text-emerald-300 heartbeat-icon" aria-hidden="true" />
                           <span>{selectedPasien.no_antrean}</span>
                         </span>
                         <span class="text-[11px] font-mono text-sky-100/90 bg-white/10 border border-white/15 px-2.5 py-0.5 rounded-full break-all">
@@ -989,7 +1228,7 @@
               >
                 <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-tealMed min-w-0">
                   <span class="w-6 h-6 rounded-lg bg-tealMed-light border border-teal-200 flex items-center justify-center shrink-0">
-                    <FileText class="w-3.5 h-3.5 text-tealMed" />
+                    <FileText class="w-3.5 h-3.5 text-tealMed" aria-hidden="true" />
                   </span>
                   <span class="leading-snug">Tahap 1 • Catatan Pemeriksaan & Rekam Medis (MOD-03)</span>
                 </div>
@@ -997,7 +1236,7 @@
                   <span
                     class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emeraldMed text-[11px] font-bold shrink-0"
                   >
-                    <CheckCircle2 class="w-3.5 h-3.5" />
+                    <CheckCircle2 class="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Rekam Medis Tersimpan</span>
                   </span>
                 {/if}
@@ -1007,14 +1246,14 @@
                 <div
                   class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-start sm:items-center gap-2"
                 >
-                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0 mt-0.5 sm:mt-0" />
+                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
                   <span>{rmFeedback}</span>
                 </div>
               {/if}
 
               <div class="space-y-2.5">
                 <div class="flex items-center gap-1.5 text-xs font-semibold text-muted">
-                  <Activity class="w-3.5 h-3.5 text-tealMed shrink-0" />
+                  <Activity class="w-3.5 h-3.5 text-tealMed shrink-0" aria-hidden="true" />
                   <span>Tanda Vital Pasien (Opsional)</span>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
@@ -1107,7 +1346,7 @@
                         onclick={() => handleAppendHasilChip(chip)}
                         class="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-tealMed-light text-slate-700 hover:text-tealMed border border-slate-200/90 hover:border-teal-200 text-left text-[11px] font-medium leading-snug active:scale-[0.98] transition-all duration-150"
                       >
-                        <Sparkles class="w-3 h-3 text-tealMed shrink-0" />
+                        <Sparkles class="w-3 h-3 text-tealMed shrink-0" aria-hidden="true" />
                         <span>{chip}</span>
                       </button>
                     {/each}
@@ -1142,13 +1381,13 @@
                       : 'bg-tealMed hover:bg-tealMed-hover hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white hover:shadow disabled:opacity-60'}"
                 >
                   {#if sudahKirimResep}
-                    <Lock class="w-4 h-4 shrink-0" />
+                    <Lock class="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Rekam Medis Terkunci</span>
                   {:else if savedRekamMedisId && !hasRmChanges}
-                    <CheckCircle2 class="w-4 h-4 shrink-0" />
+                    <CheckCircle2 class="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>Catatan Rekam Medis Tersimpan</span>
                   {:else}
-                    <Save class="w-4 h-4 shrink-0" />
+                    <Save class="w-4 h-4 shrink-0" aria-hidden="true" />
                     <span>
                       {savingRm
                         ? 'Menyimpan...'
@@ -1172,7 +1411,7 @@
               >
                 <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-700 min-w-0">
                   <span class="w-6 h-6 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center shrink-0">
-                    <Pill class="w-3.5 h-3.5 text-sky-600" />
+                    <Pill class="w-3.5 h-3.5 text-sky-600" aria-hidden="true" />
                   </span>
                   <span class="leading-snug">Tahap 2 • Resep Digital & Cek Stok Apotek (MOD-04)</span>
                 </div>
@@ -1183,7 +1422,7 @@
                     onclick={handleAddObatItem}
                     class="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-700 text-xs font-bold hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] shrink-0 transition-all duration-200"
                   >
-                    <Plus class="w-3.5 h-3.5" />
+                    <Plus class="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Tambah Obat</span>
                   </button>
                 {/if}
@@ -1193,7 +1432,7 @@
                 <div
                   class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-start sm:items-center gap-2"
                 >
-                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0 mt-0.5 sm:mt-0" />
+                  <CheckCircle2 class="w-4 h-4 text-emeraldMed shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
                   <span>{resepFeedback}</span>
                 </div>
               {/if}
@@ -1202,7 +1441,7 @@
                 <div
                   class="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-xs text-muted flex items-start sm:items-center gap-2.5 leading-relaxed"
                 >
-                  <Lock class="w-4 h-4 text-slate-400 shrink-0 mt-0.5 sm:mt-0" />
+                  <Lock class="w-4 h-4 text-slate-400 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
                   <span>
                     Simpan catatan pemeriksaan dan diagnosis pada <strong>Tahap 1</strong> terlebih dahulu untuk
                     membuka formulir resep digital.
@@ -1216,6 +1455,7 @@
                 >
                   <div class="flex items-start gap-2.5 min-w-0">
                     <CheckCircle2
+                      aria-hidden="true"
                       class="w-4 h-4 shrink-0 mt-0.5 {isResepTerkirimSemuaLuar
                         ? 'text-amber-600'
                         : 'text-emeraldMed'}"
@@ -1272,7 +1512,7 @@
                     class="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-1.5"
                   >
                     <div class="flex items-start sm:items-center gap-2 font-bold text-amber-900">
-                      <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                      <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
                       <span>{stokAlert.message}</span>
                     </div>
                     {#each stokAlert.details as d, i (i)}
@@ -1296,8 +1536,8 @@
                   </button>
                 {:else}
                   <div class="space-y-3">
-                    {#each resepItems as item, idx (idx)}
-                      {@const obatInfo = obatList.find((o) => String(o.id_obat) === String(item.id_obat))}
+                    {#each resepItems as item, idx (item._uid)}
+                      {@const obatInfo = obatMap.get(String(item.id_obat))}
                       {@const stokKurang = obatInfo && Number(item.jumlah) > Number(obatInfo.stok_tersedia)}
                       {@const isResepLuarItem = toBool(item.is_resep_luar)}
                       <div
@@ -1337,10 +1577,10 @@
                               type="button"
                               onclick={() => handleRemoveObatItem(idx)}
                               title="Hapus obat"
-                              aria-label="Hapus obat"
+                              aria-label="Hapus obat {item.nama_obat || `#${idx + 1}`}"
                               class="w-[44px] h-[44px] inline-flex items-center justify-center rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white active:scale-90 transition-all duration-150 shrink-0"
                             >
-                              <Trash2 class="w-4 h-4" />
+                              <Trash2 class="w-4 h-4" aria-hidden="true" />
                             </button>
                           </div>
 
@@ -1412,7 +1652,7 @@
                               class="mt-0.5 sm:mt-0 w-4 h-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 shrink-0"
                             />
                             <span class="inline-flex items-center gap-1 font-medium leading-snug">
-                              <ExternalLink class="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                              <ExternalLink class="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
                               <span>Tandai sebagai resep luar (tebus di luar puskesmas)</span>
                             </span>
                           </label>
@@ -1451,7 +1691,7 @@
                         aria-busy={sendingResep}
                         class="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-tealMed hover:bg-tealMed-hover hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white font-semibold text-sm shadow-xs hover:shadow disabled:opacity-60 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
                       >
-                        <Send class="w-4 h-4 shrink-0" />
+                        <Send class="w-4 h-4 shrink-0" aria-hidden="true" />
                         <span>{sendingResep ? 'Mengirim Resep...' : 'Kirim Resep Digital ke Apotek'}</span>
                       </button>
                     </div>
@@ -1469,7 +1709,7 @@
                 class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 pb-3 border-b border-slate-100"
               >
                 <span class="w-6 h-6 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
-                  <History class="w-3.5 h-3.5 text-amber-600" />
+                  <History class="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
                 </span>
                 <span>Riwayat Pemeriksaan Klinis Pasien</span>
               </div>

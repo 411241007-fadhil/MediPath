@@ -12,18 +12,19 @@ import { scrollInstant } from './scroll.js';
 let jumlahKunci = 0;
 let pulihkan = null;
 
-const adalahIOS = () =>
-  /iP(hone|ad|od)/.test(navigator.userAgent) ||
-  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const adalahIOS =
+  typeof navigator !== 'undefined' &&
+  (/iP(hone|ad|od)/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
-const dukungGutter = () => typeof CSS !== 'undefined' && CSS.supports?.('scrollbar-gutter', 'stable');
+const dukungGutter =
+  typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('scrollbar-gutter', 'stable');
 
 function terapkanKunci() {
   const html = document.documentElement;
   const body = document.body;
   const y = window.scrollY;
-  const lebarBar = window.innerWidth - html.clientWidth;
-  const ios = adalahIOS();
+  const lebarBar = Math.max(0, window.innerWidth - html.clientWidth);
   const awal = {
     htmlOverflow: html.style.overflow,
     overflow: body.style.overflow,
@@ -39,13 +40,13 @@ function terapkanKunci() {
   html.style.overflow = 'hidden';
   body.style.overflow = 'hidden';
 
-  if (ios) {
+  if (adalahIOS) {
     body.style.position = 'fixed';
     body.style.top = `-${y}px`;
     body.style.left = '0';
     body.style.right = '0';
     body.style.width = '100%';
-  } else if (lebarBar > 0 && !dukungGutter()) {
+  } else if (lebarBar > 0 && !dukungGutter) {
     body.style.paddingRight = `${lebarBar}px`;
   }
 
@@ -59,19 +60,22 @@ function terapkanKunci() {
     body.style.left = awal.left;
     body.style.right = awal.right;
     body.style.width = awal.width;
-    if (ios) scrollInstant(0, y);
+    if (adalahIOS && y > 0) scrollInstant(0, y);
   };
 }
 
 // Mengunci gulir halaman. Mengembalikan fungsi pembuka kunci (aman dipanggil lebih dari sekali).
 export function kunciGulir() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return () => {};
+  }
   if (jumlahKunci === 0) pulihkan = terapkanKunci();
   jumlahKunci += 1;
   let terbuka = false;
   return () => {
     if (terbuka) return;
     terbuka = true;
-    jumlahKunci -= 1;
+    jumlahKunci = Math.max(0, jumlahKunci - 1);
     if (jumlahKunci === 0 && pulihkan) {
       pulihkan();
       pulihkan = null;

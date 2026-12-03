@@ -1,12 +1,11 @@
 const pool = require('../config/database');
+const { todayWib, isIsoDate } = require('../utils/tanggal');
 
 const kodePoliMap = {
   'Poli Umum': 'A',
   'Poli Gigi': 'B',
   'Poli KIA': 'C',
 };
-
-const { todayWib, isIsoDate } = require('../utils/tanggal');
 
 const STATUS_AKTIF = ['Menunggu', 'Dipanggil', 'Diperiksa'];
 
@@ -28,10 +27,15 @@ const SQL_FLAG_RESEP = `
 const toBool = (val) => val === true || val === 1 || String(val).trim() === '1';
 
 let terakhirBersih = 0;
+let terakhirHariBersih = '';
+
 const batalkanAntreanKedaluwarsa = async () => {
   const sekarang = Date.now();
-  if (sekarang - terakhirBersih < 60 * 1000) return;
+  const hariIni = todayWib();
+  if (hariIni === terakhirHariBersih && sekarang - terakhirBersih < 60 * 1000) return;
+
   terakhirBersih = sekarang;
+  terakhirHariBersih = hariIni;
 
   for (const [idPendaftaran, meta] of panggilanAktifMap.entries()) {
     if (sekarang - meta.called_at > MAX_CALL_TTL_MS) {
@@ -39,28 +43,33 @@ const batalkanAntreanKedaluwarsa = async () => {
     }
   }
 
-  await pool.query(
-    `UPDATE pendaftaran SET status_antrean = 'Batal'
-     WHERE tanggal_kunjungan < ? AND status_antrean IN ('Menunggu', 'Dipanggil', 'Diperiksa')`,
-    [todayWib()]
-  );
+  try {
+    await pool.query(
+      `UPDATE pendaftaran SET status_antrean = 'Batal'
+       WHERE tanggal_kunjungan < ? AND status_antrean IN ('Menunggu', 'Dipanggil', 'Diperiksa')`,
+      [hariIni]
+    );
+  } catch (err) {
+    console.warn('Pembersihan antrean kedaluwarsa dilewati:', err.message);
+  }
 };
 
 // FR-01, FR-02, FR-03, FR-04 & NFR-06: Pasien / Admin Mendaftar Berobat & Terbit Nomor Antrean
 const daftarBerobat = async (req, res) => {
   const { poli_tujuan, keluhan_awal, tanggal_kunjungan, id_pasien_target } = req.body;
-  const id_pasien = req.user.role === 'pasien' ? req.user.id_pasien : id_pasien_target;
+  const rawIdPasien = req.user.role === 'pasien' ? req.user.id_pasien : id_pasien_target;
+  const id_pasien = Number(rawIdPasien);
 
-  if (!id_pasien) {
+  if (!Number.isInteger(id_pasien) || id_pasien < 1) {
     return res.status(400).json({ message: 'Identitas pasien tidak valid.' });
   }
-  if (!poli_tujuan) {
+  if (!poli_tujuan || !Object.prototype.hasOwnProperty.call(kodePoliMap, poli_tujuan)) {
     return res.status(400).json({
       field: 'poli_tujuan',
       message: 'Silakan pilih poliklinik tujuan terlebih dahulu.',
     });
   }
-  if (!keluhan_awal || !keluhan_awal.trim()) {
+  if (!keluhan_awal || !String(keluhan_awal).trim()) {
     return res.status(400).json({
       field: 'keluhan_awal',
       message: 'Keluhan awal wajib diisi agar dokter dapat menyiapkan pemeriksaan.',
@@ -83,7 +92,8 @@ const daftarBerobat = async (req, res) => {
     const [verifRows] = await pool.query(
       `SELECT u.is_verified, u.nama_lengkap
        FROM pasien p JOIN pengguna u ON p.id_pengguna = u.id_pengguna
-       WHERE p.id_pasien = ?`,
+       WHERE p.id_pasien = ?
+       LIMIT 1`,
       [id_pasien]
     );
     if (verifRows.length === 0) {
@@ -99,7 +109,8 @@ const daftarBerobat = async (req, res) => {
       });
     }
 
-    const prefix = kodePoliMap[poli_tujuan] || 'U';
+    const prefix = kodePoliMap[poli_tujuan];
+    const keluhanBersih = String(keluhan_awal).trim();
 
     for (let percobaan = 0; percobaan < 4; percobaan += 1) {
       const conn = await pool.getConnection();
@@ -129,7 +140,7 @@ const daftarBerobat = async (req, res) => {
         const [result] = await conn.query(
           `INSERT INTO pendaftaran (id_pasien, no_antrean, tanggal_kunjungan, poli_tujuan, keluhan_awal, status_antrean)
            VALUES (?, ?, ?, ?, ?, 'Menunggu')`,
-          [id_pasien, no_antrean, tglKunjungan, poli_tujuan, keluhan_awal.trim()]
+          [id_pasien, no_antrean, tglKunjungan, poli_tujuan, keluhanBersih]
         );
         await conn.commit();
 
@@ -166,26 +177,39 @@ const getStatusPasien = async (req, res) => {
   try {
     await batalkanAntreanKedaluwarsa();
 
-    const [aktifRows] = await pool.query(
-      `SELECT pd.*, DATE_FORMAT(pd.tanggal_kunjungan, '%Y-%m-%d') AS tanggal_str,
-              rd.id_resep, rd.status_penyiapan, rd.catatan_resep_luar,${SQL_FLAG_RESEP}
-       FROM pendaftaran pd
-       LEFT JOIN rekam_medis rm ON pd.id_pendaftaran = rm.id_pendaftaran
-       LEFT JOIN resep_digital rd ON rm.id_rekam_medis = rd.id_rekam_medis
-       WHERE pd.id_pasien = ?
-       ORDER BY
-         CASE
-           WHEN pd.status_antrean IN ('Dipanggil', 'Diperiksa', 'Menunggu') THEN 1
-           WHEN pd.status_antrean = 'Selesai'
-             AND rd.id_resep IS NOT NULL
-             AND rd.status_penyiapan IN ('Siap Diambil', 'Sedang Disiapkan', 'Disiapkan', 'Diterima') THEN 2
-           WHEN pd.status_antrean = 'Selesai' THEN 3
-           ELSE 4
-         END ASC,
-         pd.id_pendaftaran DESC
-       LIMIT 1`,
-      [id_pasien]
-    );
+    const [[aktifRows], [riwayat]] = await Promise.all([
+      pool.query(
+        `SELECT pd.*, DATE_FORMAT(pd.tanggal_kunjungan, '%Y-%m-%d') AS tanggal_str,
+                rd.id_resep, rd.status_penyiapan, rd.catatan_resep_luar,${SQL_FLAG_RESEP}
+         FROM pendaftaran pd
+         LEFT JOIN rekam_medis rm ON pd.id_pendaftaran = rm.id_pendaftaran
+         LEFT JOIN resep_digital rd ON rm.id_rekam_medis = rd.id_rekam_medis
+         WHERE pd.id_pasien = ?
+         ORDER BY
+           CASE
+             WHEN pd.status_antrean IN ('Dipanggil', 'Diperiksa', 'Menunggu') THEN 1
+             WHEN pd.status_antrean = 'Selesai'
+               AND rd.id_resep IS NOT NULL
+               AND rd.status_penyiapan IN ('Siap Diambil', 'Sedang Disiapkan', 'Disiapkan', 'Diterima') THEN 2
+             WHEN pd.status_antrean = 'Selesai' THEN 3
+             ELSE 4
+           END ASC,
+           pd.id_pendaftaran DESC
+         LIMIT 1`,
+        [id_pasien]
+      ),
+      pool.query(
+        `SELECT pd.id_pendaftaran, pd.no_antrean, pd.tanggal_kunjungan, pd.poli_tujuan,
+                pd.keluhan_awal, pd.status_antrean, rd.id_resep, rd.status_penyiapan, rd.catatan_resep_luar,${SQL_FLAG_RESEP}
+         FROM pendaftaran pd
+         LEFT JOIN rekam_medis rm ON pd.id_pendaftaran = rm.id_pendaftaran
+         LEFT JOIN resep_digital rd ON rm.id_rekam_medis = rd.id_rekam_medis
+         WHERE pd.id_pasien = ?
+         ORDER BY pd.created_at DESC, pd.id_pendaftaran DESC
+         LIMIT 100`,
+        [id_pasien]
+      ),
+    ]);
 
     let antreanAktif = null;
     const hariIni = todayWib();
@@ -198,22 +222,23 @@ const getStatusPasien = async (req, res) => {
 
     if (masihBerlaku) {
       const current = aktifRows[0];
-      const [aheadRows] = await pool.query(
-        `SELECT COUNT(*) AS di_depan FROM pendaftaran
-         WHERE poli_tujuan = ? AND tanggal_kunjungan = ?
-         AND status_antrean = 'Menunggu'
-         AND id_pendaftaran < ?`,
-        [current.poli_tujuan, current.tanggal_kunjungan, current.id_pendaftaran]
-      );
-
-      const [berjalanRows] = await pool.query(
-        `SELECT no_antrean FROM pendaftaran
-         WHERE poli_tujuan = ? AND tanggal_kunjungan = ?
-         AND status_antrean IN ('Dipanggil', 'Diperiksa')
-         ORDER BY FIELD(status_antrean, 'Diperiksa', 'Dipanggil'), id_pendaftaran DESC
-         LIMIT 1`,
-        [current.poli_tujuan, current.tanggal_kunjungan]
-      );
+      const [[aheadRows], [berjalanRows]] = await Promise.all([
+        pool.query(
+          `SELECT COUNT(*) AS di_depan FROM pendaftaran
+           WHERE poli_tujuan = ? AND tanggal_kunjungan = ?
+           AND status_antrean = 'Menunggu'
+           AND id_pendaftaran < ?`,
+          [current.poli_tujuan, current.tanggal_kunjungan, current.id_pendaftaran]
+        ),
+        pool.query(
+          `SELECT no_antrean FROM pendaftaran
+           WHERE poli_tujuan = ? AND tanggal_kunjungan = ?
+           AND status_antrean IN ('Dipanggil', 'Diperiksa')
+           ORDER BY FIELD(status_antrean, 'Diperiksa', 'Dipanggil'), id_pendaftaran DESC
+           LIMIT 1`,
+          [current.poli_tujuan, current.tanggal_kunjungan]
+        ),
+      ]);
 
       const sisa_antrean =
         current.status_antrean === 'Menunggu' ? Number(aheadRows[0].di_depan) : 0;
@@ -270,18 +295,6 @@ const getStatusPasien = async (req, res) => {
       };
     }
 
-    const [riwayat] = await pool.query(
-      `SELECT pd.id_pendaftaran, pd.no_antrean, pd.tanggal_kunjungan, pd.poli_tujuan,
-              pd.keluhan_awal, pd.status_antrean, rd.id_resep, rd.status_penyiapan, rd.catatan_resep_luar,${SQL_FLAG_RESEP}
-       FROM pendaftaran pd
-       LEFT JOIN rekam_medis rm ON pd.id_pendaftaran = rm.id_pendaftaran
-       LEFT JOIN resep_digital rd ON rm.id_rekam_medis = rd.id_rekam_medis
-       WHERE pd.id_pasien = ?
-       ORDER BY pd.created_at DESC, pd.id_pendaftaran DESC
-       LIMIT 100`,
-      [id_pasien]
-    );
-
     return res.json({ antreanAktif, riwayat });
   } catch (error) {
     console.error('Error getStatusPasien:', error);
@@ -318,9 +331,11 @@ const getSemuaAntrean = async (req, res) => {
       sql += ' AND pd.tanggal_kunjungan = ?';
       params.push(tanggal);
     }
-    if (search) {
+    const cleanSearch = typeof search === 'string' ? search.trim() : '';
+    if (cleanSearch) {
       sql += ' AND (u.nama_lengkap LIKE ? OR p.nik LIKE ? OR pd.no_antrean LIKE ?)';
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+      const likeTerm = `%${cleanSearch}%`;
+      params.push(likeTerm, likeTerm, likeTerm);
     }
 
     sql += `
@@ -354,38 +369,42 @@ const updateStatusAntrean = async (req, res) => {
     return res.status(400).json({ message: 'Status antrean tidak valid.' });
   }
 
+  const conn = await pool.getConnection();
   try {
-    const [cek] = await pool.query('SELECT status_antrean FROM pendaftaran WHERE id_pendaftaran = ?', [id]);
-    if (cek.length === 0) {
+    await conn.beginTransaction();
+
+    const [rows] = await conn.query(
+      `SELECT pd.status_antrean, u.is_verified, u.nama_lengkap
+       FROM pendaftaran pd
+       JOIN pasien p ON pd.id_pasien = p.id_pasien
+       JOIN pengguna u ON p.id_pengguna = u.id_pengguna
+       WHERE pd.id_pendaftaran = ?
+       FOR UPDATE`,
+      [id]
+    );
+    if (rows.length === 0) {
+      await conn.rollback();
       return res.status(404).json({ message: 'Data antrean tidak ditemukan.' });
     }
-    if (['Selesai', 'Batal'].includes(cek[0].status_antrean)) {
+    if (['Selesai', 'Batal'].includes(rows[0].status_antrean)) {
+      await conn.rollback();
       return res.status(409).json({
-        message: `Antrean sudah berstatus ${cek[0].status_antrean} dan tidak dapat diubah lagi.`,
+        message: `Antrean sudah berstatus ${rows[0].status_antrean} dan tidak dapat diubah lagi.`,
       });
     }
 
-    if (['Dipanggil', 'Diperiksa'].includes(status_antrean)) {
-      const [rows] = await pool.query(
-        `SELECT u.is_verified, u.nama_lengkap
-         FROM pendaftaran pd
-         JOIN pasien p ON pd.id_pasien = p.id_pasien
-         JOIN pengguna u ON p.id_pengguna = u.id_pengguna
-         WHERE pd.id_pendaftaran = ?`,
-        [id]
-      );
-
-      if (rows.length > 0 && Number(rows[0].is_verified) === 0) {
-        return res.status(403).json({
-          message: `Akun pasien ${rows[0].nama_lengkap} belum diverifikasi. Silakan verifikasi akun pada menu Role & Verifikasi Akun terlebih dahulu.`,
-        });
-      }
+    if (['Dipanggil', 'Diperiksa'].includes(status_antrean) && Number(rows[0].is_verified) === 0) {
+      await conn.rollback();
+      return res.status(403).json({
+        message: `Akun pasien ${rows[0].nama_lengkap} belum diverifikasi. Silakan verifikasi akun pada menu Role & Verifikasi Akun terlebih dahulu.`,
+      });
     }
 
-    await pool.query('UPDATE pendaftaran SET status_antrean = ? WHERE id_pendaftaran = ?', [
+    await conn.query('UPDATE pendaftaran SET status_antrean = ? WHERE id_pendaftaran = ?', [
       status_antrean,
       id,
     ]);
+    await conn.commit();
 
     const idNum = Number(id);
     let call_seq = 0;
@@ -405,8 +424,11 @@ const updateStatusAntrean = async (req, res) => {
       call_seq,
     });
   } catch (error) {
+    await conn.rollback().catch(() => {});
     console.error('Error updateStatusAntrean:', error);
     return res.status(500).json({ message: 'Gagal memperbarui status antrean.' });
+  } finally {
+    conn.release();
   }
 };
 
@@ -415,13 +437,13 @@ const updateKeluhanAwal = async (req, res) => {
   const { id } = req.params;
   const { keluhan_awal } = req.body;
 
-  if (!keluhan_awal || !keluhan_awal.trim()) {
+  if (!keluhan_awal || !String(keluhan_awal).trim()) {
     return res.status(400).json({ message: 'Catatan keluhan awal tidak boleh kosong.' });
   }
 
   try {
     const [upd] = await pool.query('UPDATE pendaftaran SET keluhan_awal = ? WHERE id_pendaftaran = ?', [
-      keluhan_awal.trim(),
+      String(keluhan_awal).trim(),
       id,
     ]);
     if (upd.affectedRows === 0) {
@@ -436,16 +458,18 @@ const updateKeluhanAwal = async (req, res) => {
 
 // FR-14: Admin Loket Mencari Data Pasien & Riwayat Administrasi
 const cariDataPasien = async (req, res) => {
-  const { q = '' } = req.query;
+  const cleanQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   try {
+    const likeTerm = `%${cleanQuery}%`;
     const [pasienList] = await pool.query(
       `SELECT p.id_pasien, p.nik, p.tanggal_lahir, p.jenis_kelamin, p.no_hp, p.alamat,
               u.nama_lengkap, u.email, u.is_verified
        FROM pasien p
        JOIN pengguna u ON p.id_pengguna = u.id_pengguna
        WHERE u.nama_lengkap LIKE ? OR p.nik LIKE ?
-       ORDER BY u.is_verified DESC, u.nama_lengkap ASC`,
-      [`%${q}%`, `%${q}%`]
+       ORDER BY u.is_verified DESC, u.nama_lengkap ASC
+       LIMIT 200`,
+      [likeTerm, likeTerm]
     );
     return res.json(pasienList);
   } catch (error) {

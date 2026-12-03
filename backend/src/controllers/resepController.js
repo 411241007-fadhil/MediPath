@@ -20,6 +20,7 @@ const getStokObatDokter = async (req, res) => {
 // FR-08, FR-09, FR-20, FR-21 & NFR-05: Simpan & Kirim Resep Digital dengan Validasi Stok
 const kirimResepDigital = async (req, res) => {
   const { id_rekam_medis, items, catatan_resep_luar } = req.body;
+  const poliDokter = req.user.poli || 'Poli Umum';
 
   if (!id_rekam_medis) {
     return res.status(400).json({
@@ -33,15 +34,23 @@ const kirimResepDigital = async (req, res) => {
   }
 
   // Validasi item: obat wajib ada, jumlah bilangan bulat >= 1, aturan pakai terisi.
+  const totalPerObat = new Map();
+  const uniqueObatSet = new Set();
+
   for (const item of items) {
+    const idObat = Number(item?.id_obat);
     const qty = Number(item?.jumlah);
-    if (!item || !item.id_obat || !Number.isInteger(qty) || qty < 1) {
+    if (!item || !Number.isInteger(idObat) || idObat < 1 || !Number.isInteger(qty) || qty < 1) {
       return res.status(400).json({
         message: 'Jumlah obat pada resep harus berupa bilangan bulat minimal 1.',
       });
     }
     if (!item.aturan_pakai || !String(item.aturan_pakai).trim()) {
       return res.status(400).json({ message: 'Aturan pakai wajib diisi untuk setiap obat.' });
+    }
+    uniqueObatSet.add(idObat);
+    if (!toBool(item.is_resep_luar)) {
+      totalPerObat.set(idObat, (totalPerObat.get(idObat) || 0) + qty);
     }
   }
 
@@ -60,38 +69,37 @@ const kirimResepDigital = async (req, res) => {
       await conn.rollback();
       return res.status(404).json({ message: 'Rekam medis tidak ditemukan.' });
     }
-    if (rmRows[0].poli_tujuan !== (req.user.poli || 'Poli Umum')) {
+    if (rmRows[0].poli_tujuan !== poliDokter) {
       await conn.rollback();
       return res.status(403).json({ message: 'Pasien ini terdaftar di poliklinik lain, bukan poli Anda.' });
     }
 
-    // Total jumlah per obat (obat yang sama bisa muncul di beberapa baris)
-    const totalPerObat = new Map();
-    for (const item of items) {
-      if (toBool(item.is_resep_luar)) continue;
-      const kunci = Number(item.id_obat);
-      totalPerObat.set(kunci, (totalPerObat.get(kunci) || 0) + Number(item.jumlah));
-    }
+    // NFR-05 & FR-20: Periksa ulang seluruh obat resep dalam satu query terkunci terurut ID menaik
+    const sortedObatIds = [...uniqueObatSet].sort((a, b) => a - b);
+    const [obatRows] = await conn.query(
+      'SELECT id_obat, nama_obat, stok_tersedia, satuan, poli FROM obat WHERE id_obat IN (?) ORDER BY id_obat ASC FOR UPDATE',
+      [sortedObatIds]
+    );
 
-    // NFR-05 & FR-20: Periksa ulang stok tersimpan di database saat resep dikirim
-    const stokWarnings = [];
-    for (const item of items) {
-      const isLuar = toBool(item.is_resep_luar);
-      const [obatRows] = await conn.query(
-        'SELECT id_obat, nama_obat, stok_tersedia, satuan, poli FROM obat WHERE id_obat = ?',
-        [item.id_obat]
-      );
-      if (obatRows.length === 0) {
+    const obatMap = new Map(obatRows.map((o) => [Number(o.id_obat), o]));
+    for (const idObat of sortedObatIds) {
+      const obat = obatMap.get(idObat);
+      if (!obat) {
         await conn.rollback();
         return res.status(404).json({ message: 'Data obat tidak ditemukan dalam sistem.' });
       }
-      const obat = obatRows[0];
-      if (obat.poli && obat.poli !== (req.user.poli || 'Poli Umum')) {
+      if (obat.poli && obat.poli !== poliDokter) {
         await conn.rollback();
-        return res.status(400).json({ message: `${obat.nama_obat} adalah obat khusus ${obat.poli} dan tidak dapat diresepkan dari poli Anda.` });
+        return res.status(400).json({
+          message: `${obat.nama_obat} adalah obat khusus ${obat.poli} dan tidak dapat diresepkan dari poli Anda.`,
+        });
       }
-      const totalDiminta = totalPerObat.get(Number(item.id_obat)) || 0;
-      if (!isLuar && totalDiminta > Number(obat.stok_tersedia)) {
+    }
+
+    const stokWarnings = [];
+    for (const [idObat, totalDiminta] of totalPerObat.entries()) {
+      const obat = obatMap.get(idObat);
+      if (totalDiminta > Number(obat.stok_tersedia)) {
         stokWarnings.push(
           `${obat.nama_obat}: diminta ${totalDiminta} ${obat.satuan}, stok tersedia hanya ${obat.stok_tersedia} ${obat.satuan}`
         );
@@ -123,19 +131,28 @@ const kirimResepDigital = async (req, res) => {
     const [resepRes] = await conn.query(
       `INSERT INTO resep_digital (id_rekam_medis, status_penyiapan, catatan_resep_luar)
        VALUES (?, 'Sedang Disiapkan', ?)`,
-      [id_rekam_medis, catatan_resep_luar || null]
+      [id_rekam_medis, catatan_resep_luar ? String(catatan_resep_luar).trim() : null]
     );
     const id_resep = resepRes.insertId;
 
-    for (const item of items) {
+    const detailValues = items.map((item) => {
       const qty = Number(item.jumlah);
       const isLuar = toBool(item.is_resep_luar);
-      await conn.query(
-        `INSERT INTO detail_resep (id_resep, id_obat, jumlah, jumlah_diserahkan, aturan_pakai, is_resep_luar)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [id_resep, item.id_obat, qty, isLuar ? 0 : qty, String(item.aturan_pakai).trim(), isLuar ? 1 : 0]
-      );
-    }
+      return [
+        id_resep,
+        Number(item.id_obat),
+        qty,
+        isLuar ? 0 : qty,
+        String(item.aturan_pakai).trim(),
+        isLuar ? 1 : 0,
+      ];
+    });
+
+    await conn.query(
+      `INSERT INTO detail_resep (id_resep, id_obat, jumlah, jumlah_diserahkan, aturan_pakai, is_resep_luar)
+       VALUES ?`,
+      [detailValues]
+    );
 
     await conn.query("UPDATE pendaftaran SET status_antrean = 'Selesai' WHERE id_pendaftaran = ?", [
       rmRows[0].id_pendaftaran,

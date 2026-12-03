@@ -41,22 +41,35 @@
   const namaLengkap = $derived(user?.nama_lengkap);
   const poli = $derived(user?.poli);
 
-  let isDesktop = $state(typeof window !== 'undefined' ? window.innerWidth >= 1024 : false);
+  const desktopQuery =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)')
+      : null;
+
+  let isDesktop = $state(Boolean(desktopQuery?.matches));
+  let navListEl = $state(null);
+  let pill = $state({ x: 0, w: 0, ready: false });
+  let alurOpen = $state(false);
+  let pillRaf = 0;
 
   $effect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(min-width: 1024px)');
-    isDesktop = mq.matches;
+    if (!desktopQuery) return;
+    isDesktop = desktopQuery.matches;
     const onChange = (e) => {
       isDesktop = e.matches;
+      if (!e.matches) {
+        alurOpen = false;
+        pill = { x: 0, w: 0, ready: false };
+      }
     };
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    desktopQuery.addEventListener('change', onChange);
+    return () => desktopQuery.removeEventListener('change', onChange);
   });
 
   function handleLogout() {
+    alurOpen = false;
     logoutUser();
-    navigate('/login');
+    navigate('/login', { replace: true });
   }
 
   const isUnverifiedPasien = $derived(
@@ -64,7 +77,6 @@
   );
 
   const initials = $derived(inisialDari(namaLengkap, 'U'));
-
   const homePath = $derived(homeByRole[role] || '/');
 
   function blockedDaftar() {
@@ -114,11 +126,6 @@
 
   const activeIndex = $derived(items.findIndex((it) => !it.locked && isActivePath(it.to, it.end)));
 
-  let navListEl = $state(null);
-  let pill = $state({ x: 0, w: 0, ready: false });
-  let alurOpen = $state(false);
-  let pillRaf = 0;
-
   function scheduleMeasurePill() {
     if (pillRaf) cancelAnimationFrame(pillRaf);
     pillRaf = requestAnimationFrame(() => {
@@ -127,7 +134,10 @@
         if (pill.ready) pill = { ...pill, ready: false };
         return;
       }
-      const el = navListEl.querySelectorAll('[data-nav-item]')[activeIndex];
+      const candidate = navListEl.children[activeIndex + 1];
+      const el = candidate?.hasAttribute('data-nav-item')
+        ? candidate
+        : navListEl.querySelectorAll('[data-nav-item]')[activeIndex];
       if (!el) return;
       const nextX = el.offsetLeft;
       const nextW = el.offsetWidth;
@@ -139,8 +149,8 @@
 
   $effect(() => {
     if (!isDesktop) return;
-    activeIndex;
-    items;
+    void activeIndex;
+    void items;
     tick().then(scheduleMeasurePill);
   });
 
@@ -149,9 +159,11 @@
     let active = true;
     const ro = new ResizeObserver(scheduleMeasurePill);
     ro.observe(navListEl);
-    document.fonts?.ready?.then(() => {
-      if (active) scheduleMeasurePill();
-    });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        if (active) scheduleMeasurePill();
+      });
+    }
     return () => {
       active = false;
       ro.disconnect();
@@ -268,7 +280,9 @@
       if (e.key === 'Escape') alurOpen = false;
     };
     const onClick = (e) => {
-      if (!e.target?.closest?.('[data-alur]')) alurOpen = false;
+      if (e.target instanceof Element && !e.target.closest('[data-alur]')) {
+        alurOpen = false;
+      }
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('click', onClick);
@@ -328,7 +342,7 @@
                     title={item.label}
                     aria-label="{item.label} (terkunci, menunggu verifikasi)"
                   >
-                    <Icon class="w-[18px] h-[18px] shrink-0 text-amber-600" />
+                    <Icon class="w-[18px] h-[18px] shrink-0 text-amber-600" aria-hidden="true" />
                     <span class="2xl:hidden">{item.short}</span>
                     <span class="hidden 2xl:inline">{item.label}</span>
                     <span class="hidden 2xl:inline text-[11px] font-bold text-amber-800 bg-amber-100 rounded-full px-2 py-0.5">Terkunci</span>
@@ -340,7 +354,7 @@
                     aria-current={isActivePath(item.to, item.end) ? 'page' : undefined}
                     class="nav-link"
                   >
-                    <Icon class="w-[18px] h-[18px] shrink-0" />
+                    <Icon class="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
                     <span class="2xl:hidden">{item.short}</span>
                     <span class="hidden 2xl:inline">{item.label}</span>
                   </a>
@@ -360,9 +374,12 @@
                 aria-haspopup="true"
                 class="h-11 px-3 rounded-full inline-flex items-center gap-1.5 text-[13px] font-semibold text-slate-600 hover:text-[#0D4A8C] hover:bg-sky-50/90 transition-colors"
               >
-                <ListChecks class="w-4 h-4 text-[#0D4A8C]" />
+                <ListChecks class="w-4 h-4 text-[#0D4A8C]" aria-hidden="true" />
                 <span class="hidden 2xl:inline">Alur</span>
-                <ChevronDown class="w-3.5 h-3.5 transition-transform duration-200 {alurOpen ? 'rotate-180' : ''}" />
+                <ChevronDown
+                  aria-hidden="true"
+                  class="w-3.5 h-3.5 transition-transform duration-200 {alurOpen ? 'rotate-180' : ''}"
+                />
               </button>
               {#if alurOpen}
                 <div
@@ -385,7 +402,7 @@
           <span
             class="hidden 2xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-50/90 border border-sky-200/80 text-xs text-[#072448] font-medium"
           >
-            <Clock class="w-3.5 h-3.5 text-[#0D4A8C]" />
+            <Clock class="w-3.5 h-3.5 text-[#0D4A8C]" aria-hidden="true" />
             <span class="font-mono font-bold tabular-nums">07.30–14.30</span>
           </span>
 
@@ -416,7 +433,7 @@
             title="Keluar"
             class="w-11 h-11 shrink-0 rounded-full text-slate-500 hover:text-rose-600 hover:bg-rose-50 active:scale-95 flex items-center justify-center transition-colors"
           >
-            <LogOut class="w-[18px] h-[18px]" />
+            <LogOut class="w-[18px] h-[18px]" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -448,7 +465,7 @@
             aria-label="Keluar dari akun"
             class="w-11 h-11 rounded-full text-slate-500 hover:text-rose-600 hover:bg-rose-50 active:scale-95 flex items-center justify-center transition-colors"
           >
-            <LogOut class="w-[18px] h-[18px]" />
+            <LogOut class="w-[18px] h-[18px]" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -480,7 +497,7 @@
                   aria-label="{item.label} (terkunci, menunggu verifikasi)"
                   class="dock-item w-full !text-amber-600"
                 >
-                  <Icon class="w-5 h-5" />
+                  <Icon class="w-5 h-5" aria-hidden="true" />
                   <span>{item.short}</span>
                 </button>
               {:else}
@@ -490,7 +507,7 @@
                   aria-current={i === activeIndex ? 'page' : undefined}
                   class="dock-item w-full"
                 >
-                  <Icon class="w-5 h-5" />
+                  <Icon class="w-5 h-5" aria-hidden="true" />
                   <span>{item.short}</span>
                 </a>
               {/if}

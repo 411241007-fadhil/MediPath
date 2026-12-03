@@ -1,4 +1,4 @@
-// indeks.js (dengan tambahan cakupan query Admin/Loket Semua Poli & Apoteker)
+// indeks.js (cakupan query Poliklinik, Admin/Loket Semua Poli, dan Apoteker)
 const pool = require('./database');
 
 const DAFTAR_INDEKS = [
@@ -10,7 +10,11 @@ const DAFTAR_INDEKS = [
   ['resep_digital', 'idx_resep_rekam_medis', '(id_rekam_medis)'],
   ['resep_digital', 'idx_resep_status', '(status_penyiapan)'],
   ['resep_digital', 'idx_resep_status_id', '(status_penyiapan, id_resep)'],
+  ['resep_digital', 'idx_resep_tanggal', '(tanggal_resep)'],
   ['detail_resep', 'idx_detail_resep_resep', '(id_resep)'],
+  ['detail_resep', 'idx_detail_resep_resep_luar', '(id_resep, is_resep_luar)'],
+  ['obat', 'idx_obat_poli_nama', '(poli, nama_obat)'],
+  ['obat', 'idx_obat_nama', '(nama_obat)'],
 ];
 
 const pastikanIndeks = async () => {

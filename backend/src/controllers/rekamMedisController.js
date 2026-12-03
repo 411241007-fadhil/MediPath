@@ -1,22 +1,5 @@
 const pool = require('../config/database');
-
 const { todayWib } = require('../utils/tanggal');
-
-// Pastikan pendaftaran ada dan milik poli dokter yang sedang login.
-const pastikanPoliDokter = async (id_pendaftaran, user) => {
-  const [rows] = await pool.query(
-    'SELECT poli_tujuan, status_antrean FROM pendaftaran WHERE id_pendaftaran = ?',
-    [id_pendaftaran]
-  );
-  if (rows.length === 0) return { status: 404, message: 'Data pendaftaran tidak ditemukan.' };
-  if (rows[0].poli_tujuan !== (user.poli || 'Poli Umum')) {
-    return { status: 403, message: 'Pasien ini terdaftar di poliklinik lain, bukan poli Anda.' };
-  }
-  if (rows[0].status_antrean === 'Batal') {
-    return { status: 409, message: 'Pendaftaran ini sudah dibatalkan.' };
-  }
-  return null;
-};
 
 // FR-07 & FR-17: Daftar Pasien Poliklinik & Status Pemeriksaan/Resep
 const getAntreanPoliDokter = async (req, res) => {
@@ -93,7 +76,11 @@ const simpanPemeriksaan = async (req, res) => {
   const { id_pendaftaran, keluhan_utama, hasil_pemeriksaan, diagnosis } = req.body;
   const id_dokter = req.user.id_dokter;
 
-  if (!id_pendaftaran || !hasil_pemeriksaan || !diagnosis) {
+  const hasilBersih = String(hasil_pemeriksaan || '').trim();
+  const diagnosisBersih = String(diagnosis || '').trim();
+  const keluhanBersih = String(keluhan_utama || '').trim() || '-';
+
+  if (!id_pendaftaran || !hasilBersih || !diagnosisBersih) {
     return res.status(400).json({
       message: 'Hasil pemeriksaan dan diagnosis dokter wajib diisi sebelum disimpan.',
     });
@@ -133,13 +120,13 @@ const simpanPemeriksaan = async (req, res) => {
         `UPDATE rekam_medis
          SET keluhan_utama = ?, hasil_pemeriksaan = ?, diagnosis = ?, id_dokter = ?
          WHERE id_rekam_medis = ?`,
-        [keluhan_utama || '-', hasil_pemeriksaan, diagnosis, id_dokter, id_rekam_medis]
+        [keluhanBersih, hasilBersih, diagnosisBersih, id_dokter, id_rekam_medis]
       );
     } else {
       const [result] = await conn.query(
         `INSERT INTO rekam_medis (id_pendaftaran, id_dokter, keluhan_utama, hasil_pemeriksaan, diagnosis)
          VALUES (?, ?, ?, ?, ?)`,
-        [id_pendaftaran, id_dokter, keluhan_utama || '-', hasil_pemeriksaan, diagnosis]
+        [id_pendaftaran, id_dokter, keluhanBersih, hasilBersih, diagnosisBersih]
       );
       id_rekam_medis = result.insertId;
     }
@@ -175,27 +162,52 @@ const simpanPemeriksaan = async (req, res) => {
 // Selesaikan pemeriksaan jika pasien tidak memerlukan resep obat
 const selesaikanTanpaResep = async (req, res) => {
   const { id_pendaftaran } = req.params;
+  const conn = await pool.getConnection();
   try {
-    const galat = await pastikanPoliDokter(id_pendaftaran, req.user);
-    if (galat) return res.status(galat.status).json({ message: galat.message });
+    await conn.beginTransaction();
 
-    const [rmRows] = await pool.query(
+    const [pdRows] = await conn.query(
+      'SELECT poli_tujuan, status_antrean FROM pendaftaran WHERE id_pendaftaran = ? FOR UPDATE',
+      [id_pendaftaran]
+    );
+    if (pdRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ message: 'Data pendaftaran tidak ditemukan.' });
+    }
+    if (pdRows[0].poli_tujuan !== (req.user.poli || 'Poli Umum')) {
+      await conn.rollback();
+      return res.status(403).json({ message: 'Pasien ini terdaftar di poliklinik lain, bukan poli Anda.' });
+    }
+    if (pdRows[0].status_antrean === 'Batal') {
+      await conn.rollback();
+      return res.status(409).json({ message: 'Pendaftaran ini sudah dibatalkan.' });
+    }
+
+    const [rmRows] = await conn.query(
       'SELECT id_rekam_medis FROM rekam_medis WHERE id_pendaftaran = ?',
       [id_pendaftaran]
     );
     if (rmRows.length === 0) {
+      await conn.rollback();
       return res.status(400).json({
         message: 'Simpan catatan pemeriksaan dan diagnosis terlebih dahulu.',
       });
     }
 
-    await pool.query("UPDATE pendaftaran SET status_antrean = 'Selesai' WHERE id_pendaftaran = ?", [
-      id_pendaftaran,
-    ]);
+    if (pdRows[0].status_antrean !== 'Selesai') {
+      await conn.query("UPDATE pendaftaran SET status_antrean = 'Selesai' WHERE id_pendaftaran = ?", [
+        id_pendaftaran,
+      ]);
+    }
+
+    await conn.commit();
     return res.json({ message: 'Pemeriksaan pasien ditandai selesai tanpa resep obat.' });
   } catch (error) {
+    await conn.rollback().catch(() => {});
     console.error('Error selesaikanTanpaResep:', error);
     return res.status(500).json({ message: 'Gagal menyelesaikan status pemeriksaan pasien.' });
+  } finally {
+    conn.release();
   }
 };
 

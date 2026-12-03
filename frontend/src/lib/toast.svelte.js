@@ -52,6 +52,7 @@ function initPreloadedAudio() {
         () => {
           track.ready = false;
           track.failed = true;
+          track.active = false;
         },
         { once: true }
       );
@@ -100,10 +101,25 @@ function bindSilentAudioWarmup() {
   audioUnlockBound = true;
   initPreloadedAudio();
 
+  let unlocked = false;
+
+  const cleanup = () => {
+    if (unlocked) return;
+    unlocked = true;
+    window.removeEventListener('pointerdown', warmup, true);
+    window.removeEventListener('keydown', warmup, true);
+  };
+
   const warmup = () => {
     const ctx = getAudioContext();
-    if (ctx && ctx.state === 'suspended') {
-      ctx.resume().catch(() => {});
+    if (ctx) {
+      if (ctx.state === 'running') {
+        cleanup();
+      } else if (ctx.state === 'suspended') {
+        ctx.resume().then(() => {
+          if (ctx.state === 'running') cleanup();
+        }).catch(() => {});
+      }
     }
 
     for (const key of SOUND_KEYS) {
@@ -120,19 +136,18 @@ function bindSilentAudioWarmup() {
               track.audio.currentTime = 0;
               track.audio.muted = prevMuted;
             }
+            cleanup();
           }).catch(() => {
             if (!track.active) {
               track.audio.muted = prevMuted;
             }
           });
         }
+        break;
       } catch {
         // Abaikan jika browser menunda pemutaran
       }
     }
-
-    window.removeEventListener('pointerdown', warmup, true);
-    window.removeEventListener('keydown', warmup, true);
   };
 
   window.addEventListener('pointerdown', warmup, { passive: true, capture: true });
@@ -229,21 +244,36 @@ function playNotificationSound(type, options = {}) {
 
   if (track?.audio && !track.failed) {
     try {
-      track.active = true;
-      track.audio.muted = false;
-      if (track.audio.readyState === 0) {
-        track.audio.load();
-      }
-      if (!track.audio.paused || track.audio.currentTime > 0) {
-        track.audio.pause();
-        track.audio.currentTime = 0;
-      }
-      track.audio.onended = () => {
+      const audio = track.audio;
+      const resetActive = () => {
         track.active = false;
       };
-      const p = track.audio.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch((err) => {
+
+      audio.onended = null;
+      audio.onpause = null;
+      audio.onerror = null;
+
+      if (!audio.paused || audio.currentTime > 0) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+
+      if (audio.readyState === 0) {
+        audio.load();
+      }
+
+      track.active = true;
+      audio.muted = false;
+      audio.onended = resetActive;
+      audio.onerror = resetActive;
+
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (track.active) {
+            audio.onpause = resetActive;
+          }
+        }).catch((err) => {
           track.active = false;
           if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') {
             return;
@@ -278,8 +308,6 @@ export function dismissToast(id) {
 function push(type, message, title = '', options = {}) {
   const nowMs = Date.now();
 
-  // Jika beberapa warning dipicu serentak dalam satu klik validasi (< 150 ms),
-  // pertahankan warning pertama agar kartu tidak menumpuk.
   if (type === 'warning') {
     const existingWarning = toastState.toasts.find((t) => t.type === 'warning');
     if (existingWarning && nowMs - lastWarningAt < 150) {
@@ -299,7 +327,6 @@ function push(type, message, title = '', options = {}) {
     duration,
   };
 
-  // Bersihkan duplikat identik serta ganti toast call/warning aktif sebelumnya agar tidak menumpuk
   const filtered = toastState.toasts.filter((t) => {
     const isDuplicate = t.type === type && t.title === title && t.message === message;
     const isReplacedCall = type === 'call' && t.type === 'call';
@@ -407,9 +434,12 @@ export const toast = {
   dismiss: dismissToast,
   remove: dismissToast,
   clear() {
-    for (const id of toastTimers.keys()) {
-      clearToastTimer(id);
+    if (typeof window !== 'undefined') {
+      for (const timerId of toastTimers.values()) {
+        window.clearTimeout(timerId);
+      }
     }
+    toastTimers.clear();
     toastState.toasts = [];
   },
 };

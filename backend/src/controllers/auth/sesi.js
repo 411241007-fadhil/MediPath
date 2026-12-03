@@ -14,7 +14,18 @@ const {
 const LOGIN_MAX_GAGAL = 10;
 const LOGIN_JENDELA_MS = 10 * 60 * 1000;
 const percobaanLogin = new Map();
+let terakhirBersihLogin = 0;
+
 const kunciLogin = (req, id) => `${req.ip}|${String(id).toLowerCase()}`;
+
+const bersihkanLoginKedaluwarsa = (sekarang) => {
+  if (percobaanLogin.size === 0 || sekarang - terakhirBersihLogin < LOGIN_JENDELA_MS) return;
+  terakhirBersihLogin = sekarang;
+  for (const [k, v] of percobaanLogin) {
+    if (sekarang - v.mulai > LOGIN_JENDELA_MS) percobaanLogin.delete(k);
+  }
+};
+
 const sudahTerkunci = (kunci) => {
   const c = percobaanLogin.get(kunci);
   if (!c) return false;
@@ -24,15 +35,18 @@ const sudahTerkunci = (kunci) => {
   }
   return c.jumlah >= LOGIN_MAX_GAGAL;
 };
+
 const catatGagal = (kunci) => {
+  const sekarang = Date.now();
+  bersihkanLoginKedaluwarsa(sekarang);
   if (percobaanLogin.size > 5000) {
     for (const [k, v] of percobaanLogin) {
-      if (Date.now() - v.mulai > LOGIN_JENDELA_MS) percobaanLogin.delete(k);
+      if (sekarang - v.mulai > LOGIN_JENDELA_MS) percobaanLogin.delete(k);
     }
   }
   const c = percobaanLogin.get(kunci);
-  if (!c || Date.now() - c.mulai > LOGIN_JENDELA_MS) {
-    percobaanLogin.set(kunci, { jumlah: 1, mulai: Date.now() });
+  if (!c || sekarang - c.mulai > LOGIN_JENDELA_MS) {
+    percobaanLogin.set(kunci, { jumlah: 1, mulai: sekarang });
   } else {
     c.jumlah += 1;
   }
@@ -102,7 +116,8 @@ exports.register = async (req, res) => {
       message: 'Nomor telepon tidak valid. Contoh: 081234567890.',
     });
   }
-  if (!EMAIL_RE.test(String(email).trim())) {
+  const cleanEmail = String(email).trim();
+  if (!EMAIL_RE.test(cleanEmail)) {
     return res.status(400).json({ field: 'email', message: 'Format alamat email tidak valid.' });
   }
 
@@ -128,16 +143,16 @@ exports.register = async (req, res) => {
   try {
     await conn.beginTransaction();
 
-    const [cekNik] = await conn.query('SELECT id_pasien FROM pasien WHERE nik = ?', [nik]);
+    const [[cekNik], [cekUsername], [cekEmail]] = await Promise.all([
+      conn.query('SELECT id_pasien FROM pasien WHERE nik = ? LIMIT 1', [nik]),
+      conn.query('SELECT id_pengguna FROM pengguna WHERE username = ? LIMIT 1', [cleanUsername]),
+      conn.query('SELECT id_pengguna FROM pengguna WHERE email = ? LIMIT 1', [cleanEmail]),
+    ]);
+
     if (cekNik.length > 0) {
       await conn.rollback();
       return res.status(400).json({ field: 'nik', message: 'NIK sudah terdaftar pada sistem.' });
     }
-
-    const [cekUsername] = await conn.query(
-      'SELECT id_pengguna FROM pengguna WHERE username = ?',
-      [cleanUsername]
-    );
     if (cekUsername.length > 0) {
       await conn.rollback();
       return res.status(400).json({
@@ -145,9 +160,6 @@ exports.register = async (req, res) => {
         message: 'Username sudah digunakan. Silakan pilih username lain.',
       });
     }
-
-    const cleanEmail = String(email).trim();
-    const [cekEmail] = await conn.query('SELECT id_pengguna FROM pengguna WHERE email = ?', [cleanEmail]);
     if (cekEmail.length > 0) {
       await conn.rollback();
       return res.status(400).json({ field: 'email', message: 'Alamat email sudah terdaftar.' });
@@ -171,7 +183,7 @@ exports.register = async (req, res) => {
       message: 'Registrasi akun pasien berhasil. Silakan masuk dan lengkapi pendaftaran berobat.',
     });
   } catch (err) {
-    await conn.rollback();
+    await conn.rollback().catch(() => {});
     if (err.code === 'ER_DUP_ENTRY') {
       // Dua pendaftaran serentak dengan NIK/username/email yang sama: ditahan oleh indeks unik database.
       const field = /nik/i.test(err.message) ? 'nik' : /email/i.test(err.message) ? 'email' : 'username';
@@ -193,24 +205,44 @@ exports.login = async (req, res) => {
 
   try {
     const cleanId = identifier.trim();
+    if (!cleanId) {
+      return res.status(400).json({ message: 'Email/Username/NIK dan kata sandi wajib diisi.' });
+    }
+
     const kunci = kunciLogin(req, cleanId);
     if (sudahTerkunci(kunci)) {
       return res.status(429).json({
         message: 'Terlalu banyak percobaan masuk yang gagal. Silakan coba lagi dalam beberapa menit.',
       });
     }
-    const [rows] = await db.query(
-      `SELECT u.*, p.id_pasien, p.nik, pt.id_petugas, d.id_dokter, d.poli, a.id_apoteker
-       FROM pengguna u
-       LEFT JOIN pasien p ON p.id_pengguna = u.id_pengguna
-       LEFT JOIN petugas_puskesmas pt ON pt.id_pengguna = u.id_pengguna
-       LEFT JOIN dokter d ON d.id_petugas = pt.id_petugas
-       LEFT JOIN apoteker a ON a.id_petugas = pt.id_petugas
-       WHERE u.email = ? OR u.username = ? OR p.nik = ?
-       ORDER BY (u.email = ?) DESC, (u.username = ?) DESC
-       LIMIT 1`,
-      [cleanId, cleanId, cleanId, cleanId, cleanId]
-    );
+
+    const baseSelect = `
+      SELECT u.id_pengguna, u.username, u.email, u.password, u.nama_lengkap, u.role, u.is_verified,
+             p.id_pasien, p.nik, pt.id_petugas, d.id_dokter, d.poli, a.id_apoteker
+      FROM pengguna u
+      LEFT JOIN pasien p ON p.id_pengguna = u.id_pengguna
+      LEFT JOIN petugas_puskesmas pt ON pt.id_pengguna = u.id_pengguna
+      LEFT JOIN dokter d ON d.id_petugas = pt.id_petugas
+      LEFT JOIN apoteker a ON a.id_petugas = pt.id_petugas`;
+
+    let rows;
+    if (/^\d{16}$/.test(cleanId)) {
+      [rows] = await db.query(
+        `${baseSelect}
+         WHERE u.username = ? OR p.nik = ?
+         ORDER BY (u.username = ?) DESC
+         LIMIT 1`,
+        [cleanId, cleanId, cleanId]
+      );
+    } else {
+      [rows] = await db.query(
+        `${baseSelect}
+         WHERE u.email = ? OR u.username = ?
+         ORDER BY (u.email = ?) DESC
+         LIMIT 1`,
+        [cleanId, cleanId, cleanId]
+      );
+    }
 
     if (rows.length === 0) {
       catatGagal(kunci);

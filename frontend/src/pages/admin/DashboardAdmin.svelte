@@ -82,6 +82,26 @@
     return poliStyleMap.get(poliNama) || poliConfig[0];
   }
 
+  function hasSamePayload(prev, next) {
+    if (prev === next) return true;
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) {
+      return false;
+    }
+    for (let i = 0; i < prev.length; i++) {
+      const a = prev[i];
+      const b = next[i];
+      if (
+        a.id_pendaftaran !== b.id_pendaftaran ||
+        a.status_antrean !== b.status_antrean ||
+        a.poli_tujuan !== b.poli_tujuan ||
+        (a.keluhan_awal || '') !== (b.keluhan_awal || '')
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   let antreanList = $state([]);
   let loading = $state(true);
   let refreshing = $state(false);
@@ -89,13 +109,15 @@
   let apiError = $state('');
   let statusFilter = $state('Semua');
   let isDesktop = $state(
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 768px)').matches : false
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 768px)').matches
+      : false
   );
 
   let activeController = null;
   let activeIsSilent = false;
   let syncedBadgeTimer = null;
-  let lastPayloadSignature = '';
+  let hasInitialFetch = false;
   let isDestroyed = false;
 
   function isAbortError(err) {
@@ -162,12 +184,8 @@
       }
 
       const nextData = Array.isArray(res.data) ? res.data : [];
-      const nextSignature = `${nextData.length}:${nextData
-        .map((d) => `${d.id_pendaftaran}-${d.status_antrean}-${d.keluhan_awal || ''}`)
-        .join('|')}`;
-
-      if (nextSignature !== lastPayloadSignature) {
-        lastPayloadSignature = nextSignature;
+      if (!hasInitialFetch || !hasSamePayload(antreanList, nextData)) {
+        hasInitialFetch = true;
         antreanList = nextData;
       }
 
@@ -208,12 +226,15 @@
     isDestroyed = false;
     untrack(() => loadRingkasan(false, false));
 
-    const mq = window.matchMedia('(min-width: 768px)');
-    isDesktop = mq.matches;
+    const mq =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(min-width: 768px)')
+        : null;
+    if (mq) isDesktop = mq.matches;
     const onMqChange = (e) => {
       isDesktop = e.matches;
     };
-    mq.addEventListener('change', onMqChange);
+    mq?.addEventListener('change', onMqChange);
 
     let hentikanPolling = null;
     const delayTimer = setTimeout(() => {
@@ -229,7 +250,7 @@
       isDestroyed = true;
       clearTimeout(delayTimer);
       if (hentikanPolling) hentikanPolling();
-      mq.removeEventListener('change', onMqChange);
+      mq?.removeEventListener('change', onMqChange);
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
       if (activeController) activeController.abort();
     };
@@ -242,9 +263,9 @@
 
   const summary = $derived.by(() => {
     const list = Array.isArray(antreanList) ? antreanList : [];
-    let menunggu = 0;
-    let diproses = 0;
-    let selesai = 0;
+    const menungguList = [];
+    const diprosesList = [];
+    const selesaiList = [];
 
     const perPoli = new Map(
       poliConfig.map((p) => [p.nama, { count: 0, aktif: 0, selesai: 0 }])
@@ -255,11 +276,11 @@
       const status = item.status_antrean;
 
       if (status === 'Menunggu') {
-        menunggu++;
+        menungguList.push(item);
       } else if (status === 'Dipanggil' || status === 'Diperiksa') {
-        diproses++;
+        diprosesList.push(item);
       } else if (status === 'Selesai') {
-        selesai++;
+        selesaiList.push(item);
       }
 
       const bucket = perPoli.get(item.poli_tujuan);
@@ -280,9 +301,12 @@
     return {
       list,
       total: list.length,
-      menunggu,
-      diproses,
-      selesai,
+      menungguList,
+      diprosesList,
+      selesaiList,
+      menunggu: menungguList.length,
+      diproses: diprosesList.length,
+      selesai: selesaiList.length,
       perPoli,
     };
   });
@@ -311,19 +335,9 @@
   );
 
   const filteredKunjungan = $derived.by(() => {
-    if (statusFilter === 'Semua') return safeList;
-    if (statusFilter === 'Menunggu') {
-      return safeList.filter((item) => item.status_antrean === 'Menunggu');
-    }
-    if (statusFilter === 'Diproses') {
-      return safeList.filter(
-        (item) =>
-          item.status_antrean === 'Dipanggil' || item.status_antrean === 'Diperiksa'
-      );
-    }
-    if (statusFilter === 'Selesai') {
-      return safeList.filter((item) => item.status_antrean === 'Selesai');
-    }
+    if (statusFilter === 'Menunggu') return summary.menungguList;
+    if (statusFilter === 'Diproses') return summary.diprosesList;
+    if (statusFilter === 'Selesai') return summary.selesaiList;
     return safeList;
   });
 
@@ -373,10 +387,11 @@
               : 'border-sky-200/90 bg-sky-50/75 hover:bg-sky-100/80 hover:border-sky-300 text-[#0D4A8C]'}"
           >
             {#if justRefreshed && !refreshing}
-              <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 class="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
               <span>Real Time</span>
             {:else}
               <RefreshCw
+                aria-hidden="true"
                 class="w-4 h-4 text-[#0D4A8C] shrink-0 {refreshing
                   ? 'animate-spin motion-reduce:animate-none'
                   : ''}"
@@ -390,7 +405,7 @@
             use:link
             class="min-h-[42px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-[#072448] via-[#0B4382] to-[#0277BD] hover:from-[#072448] hover:to-[#0284C7] hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm transition-[transform] duration-200 ease-out motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] focus-visible:ring-offset-2"
           >
-            <UserPlus class="w-4 h-4 shrink-0" />
+            <UserPlus class="w-4 h-4 shrink-0" aria-hidden="true" />
             <span class="sm:hidden">Kelola Antrean</span>
             <span class="hidden sm:inline">Kelola & Terbitkan Antrean</span>
           </a>
@@ -468,7 +483,7 @@
             <div
               class="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#0B4382] to-[#0277BD] text-white shadow-xs flex items-center justify-center shrink-0"
             >
-              <Building2 class="w-5 h-5" />
+              <Building2 class="w-5 h-5" aria-hidden="true" />
             </div>
             <div class="min-w-0">
               <h2 class="font-heading text-base sm:text-lg font-bold text-[#072448]">
@@ -537,7 +552,7 @@
                   <div
                     class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 {poli.iconWrap}"
                   >
-                    <Icon class="w-4 h-4 sm:w-5 sm:h-5" />
+                    <Icon class="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
                   </div>
                   <div class="min-w-0">
                     <h3 class="font-heading font-bold text-sm sm:text-base text-[#072448] leading-tight truncate">
@@ -596,7 +611,7 @@
               <div
                 class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0B4382] to-[#0277BD] text-white shadow-xs flex items-center justify-center shrink-0"
               >
-                <UserPlus class="w-4 h-4" />
+                <UserPlus class="w-4 h-4" aria-hidden="true" />
               </div>
               <div class="min-w-0">
                 <p class="text-xs font-bold text-[#072448] truncate">Panggil & Antrean Walk-In</p>
@@ -604,6 +619,7 @@
               </div>
             </div>
             <ArrowRight
+              aria-hidden="true"
               class="w-4 h-4 text-[#0D4A8C] shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
             />
           </a>
@@ -617,7 +633,7 @@
               <div
                 class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-amber-600 text-white shadow-xs flex items-center justify-center shrink-0"
               >
-                <FileSearch class="w-4 h-4" />
+                <FileSearch class="w-4 h-4" aria-hidden="true" />
               </div>
               <div class="min-w-0">
                 <p class="text-xs font-bold text-[#072448] truncate">Data & Keluhan Pasien</p>
@@ -625,6 +641,7 @@
               </div>
             </div>
             <ArrowRight
+              aria-hidden="true"
               class="w-4 h-4 text-amber-700 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
             />
           </a>
@@ -638,7 +655,7 @@
               <div
                 class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-emerald-700 text-white shadow-xs flex items-center justify-center shrink-0"
               >
-                <ShieldCheck class="w-4 h-4" />
+                <ShieldCheck class="w-4 h-4" aria-hidden="true" />
               </div>
               <div class="min-w-0">
                 <p class="text-xs font-bold text-[#072448] truncate">Role & Verifikasi Akun</p>
@@ -646,6 +663,7 @@
               </div>
             </div>
             <ArrowRight
+              aria-hidden="true"
               class="w-4 h-4 text-emerald-700 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5"
             />
           </a>
@@ -664,7 +682,7 @@
             <div
               class="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#0B4382] to-[#0277BD] text-white shadow-xs flex items-center justify-center shrink-0"
             >
-              <ClipboardList class="w-5 h-5" />
+              <ClipboardList class="w-5 h-5" aria-hidden="true" />
             </div>
             <div class="min-w-0">
               <h2 class="font-heading text-base sm:text-lg font-bold text-[#072448]">
@@ -706,7 +724,7 @@
               class="min-h-[40px] w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-50 hover:bg-[#0D4A8C] border border-sky-200 text-xs font-bold text-[#0D4A8C] hover:text-white transition-colors duration-150 motion-reduce:transition-none shrink-0"
             >
               <span>Buka Manajemen Antrean</span>
-              <ArrowRight class="w-3.5 h-3.5" />
+              <ArrowRight class="w-3.5 h-3.5" aria-hidden="true" />
             </a>
           </div>
         </div>
@@ -751,7 +769,7 @@
                       <span
                         class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliStyle.pillClass}"
                       >
-                        <PoliIcon class="w-3.5 h-3.5 shrink-0" />
+                        <PoliIcon class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>{row.poli_tujuan}</span>
                       </span>
                     </div>
@@ -786,10 +804,11 @@
                   <a
                     href="/admin/antrean"
                     use:link
+                    aria-label="Kelola antrean {row.no_antrean} atas nama {row.nama_lengkap || 'pasien'}"
                     class="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-sky-200/90 bg-sky-50/65 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white active:scale-[0.98] text-xs font-semibold text-[#0D4A8C] transition-colors duration-150"
                   >
                     <span>Kelola Antrean</span>
-                    <ArrowRight class="w-3.5 h-3.5" />
+                    <ArrowRight class="w-3.5 h-3.5" aria-hidden="true" />
                   </a>
                 </div>
               {/each}
@@ -857,7 +876,7 @@
                         <span
                           class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold {poliStyle.pillClass}"
                         >
-                          <PoliIcon class="w-3.5 h-3.5" />
+                          <PoliIcon class="w-3.5 h-3.5" aria-hidden="true" />
                           <span>{row.poli_tujuan}</span>
                         </span>
                       </td>
@@ -874,10 +893,11 @@
                         <a
                           href="/admin/antrean"
                           use:link
+                          aria-label="Kelola antrean {row.no_antrean} atas nama {row.nama_lengkap || 'pasien'}"
                           class="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-sky-200/90 bg-sky-50/50 hover:bg-[#0D4A8C] hover:border-[#0D4A8C] hover:text-white text-xs font-semibold text-[#0D4A8C] transition-colors duration-150"
                         >
                           <span>Kelola</span>
-                          <ArrowRight class="w-3 h-3" />
+                          <ArrowRight class="w-3 h-3" aria-hidden="true" />
                         </a>
                       </td>
                     </tr>
@@ -902,7 +922,7 @@
               class="font-semibold text-[#0D4A8C] hover:text-[#072448] inline-flex items-center gap-1"
             >
               <span>Lihat semua</span>
-              <ArrowRight class="w-3.5 h-3.5" />
+              <ArrowRight class="w-3.5 h-3.5" aria-hidden="true" />
             </a>
           </div>
         {/if}

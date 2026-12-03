@@ -12,13 +12,25 @@ const verifyToken = async (req, res, next) => {
     });
   }
 
-  const token = authHeader.split(' ')[1];
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return res.status(401).json({
+      message: 'Akses ditolak. Silakan masuk ke akun Anda terlebih dahulu.',
+    });
+  }
+
   let decoded;
   try {
     decoded = jwt.verify(token, process.env.JWT_SECRET);
   } catch (error) {
     return res.status(401).json({
       message: 'Sesi Anda telah berakhir. Silakan masuk kembali.',
+    });
+  }
+
+  if (!decoded || !decoded.id_pengguna) {
+    return res.status(401).json({
+      message: 'Token sesi tidak valid. Silakan masuk kembali.',
     });
   }
 
@@ -31,7 +43,8 @@ const verifyToken = async (req, res, next) => {
        LEFT JOIN petugas_puskesmas pt ON pt.id_pengguna = u.id_pengguna
        LEFT JOIN dokter d ON d.id_petugas = pt.id_petugas
        LEFT JOIN apoteker a ON a.id_petugas = pt.id_petugas
-       WHERE u.id_pengguna = ?`,
+       WHERE u.id_pengguna = ?
+       LIMIT 1`,
       [decoded.id_pengguna]
     );
     if (rows.length === 0) {

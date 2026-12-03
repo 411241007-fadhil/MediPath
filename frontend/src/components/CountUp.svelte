@@ -4,17 +4,30 @@
 
   let { value = 0, duration = 650, format = false } = $props();
 
-  const reduced =
-    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const formatter = new Intl.NumberFormat('id-ID');
+  const reduced =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // svelte-ignore state_referenced_locally
   const t = new Tween(0, { duration: reduced ? 0 : duration, easing: cubicOut });
-  const numeric = $derived(Number.isFinite(Number(value)) && String(value).trim() !== '');
+  const numeric = $derived(
+    value !== null &&
+      typeof value !== 'boolean' &&
+      String(value).trim() !== '' &&
+      Number.isFinite(Number(value))
+  );
 
   $effect(() => {
     const next = numeric ? Number(value) : 0;
-    if (t.target !== next) t.target = next;
+    if (t.target !== next) {
+      if (reduced) {
+        t.set(next, { duration: 0 });
+      } else {
+        t.target = next;
+      }
+    }
   });
 
   const rendered = $derived.by(() => {

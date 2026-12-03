@@ -2,18 +2,22 @@
 import { tick } from 'svelte';
 
 export const route = $state({
-  pathname: window.location.pathname,
-  search: window.location.search,
-  hash: window.location.hash,
+  pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+  search: typeof window !== 'undefined' ? window.location.search : '',
+  hash: typeof window !== 'undefined' ? window.location.hash : '',
 });
 
-function apply() {
-  route.pathname = window.location.pathname;
-  route.search = window.location.search;
-  route.hash = window.location.hash;
-}
+const reducedMotionQuery =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
 
-const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function apply() {
+  const { pathname, search, hash } = window.location;
+  if (route.pathname !== pathname) route.pathname = pathname;
+  if (route.search !== search) route.search = search;
+  if (route.hash !== hash) route.hash = hash;
+}
 
 // Perpindahan antarhalaman memakai View Transitions bila browser mendukung.
 // Bila tidak didukung (atau gerak dikurangi), halaman berganti seketika seperti biasa.
@@ -21,7 +25,7 @@ function sync({ animate = false } = {}) {
   const canAnimate =
     animate &&
     typeof document.startViewTransition === 'function' &&
-    !prefersReducedMotion() &&
+    !reducedMotionQuery?.matches &&
     window.location.pathname !== route.pathname;
 
   if (!canAnimate) {
@@ -29,13 +33,20 @@ function sync({ animate = false } = {}) {
     return;
   }
 
-  document.startViewTransition(async () => {
+  try {
+    const transition = document.startViewTransition(async () => {
+      apply();
+      await tick();
+    });
+    transition?.finished?.catch(() => {});
+  } catch {
     apply();
-    await tick();
-  });
+  }
 }
 
-window.addEventListener('popstate', () => sync({ animate: true }));
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', () => sync({ animate: true }));
+}
 
 export function navigate(to, options = {}) {
   const current = window.location.pathname + window.location.search + window.location.hash;
@@ -49,16 +60,28 @@ export function navigate(to, options = {}) {
 // Cocok dengan NavLink react-router: end = true hanya cocok persis.
 export function isActivePath(to, end = false) {
   const p = route.pathname;
-  if (end) return p === to;
-  return p === to || p.startsWith(to + '/');
+  const target = to.length > 1 ? to.replace(/\/+$/, '') : to;
+  if (end) return p === target;
+  return p === target || p.startsWith(`${target}/`);
 }
 
 // Action untuk <a>: cegat klik internal agar tidak reload halaman.
 export function link(node) {
   function onClick(e) {
-    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (
+      e.defaultPrevented ||
+      e.button !== 0 ||
+      e.metaKey ||
+      e.ctrlKey ||
+      e.shiftKey ||
+      e.altKey ||
+      node.hasAttribute('download') ||
+      (node.target && node.target !== '_self')
+    ) {
+      return;
+    }
     const href = node.getAttribute('href');
-    if (!href || !href.startsWith('/')) return;
+    if (!href || !href.startsWith('/') || href.startsWith('//')) return;
     e.preventDefault();
     navigate(href);
   }
