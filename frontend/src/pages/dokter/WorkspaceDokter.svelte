@@ -107,6 +107,29 @@
     return true;
   }
 
+  function hasSameRiwayatPayload(prev, next) {
+    if (prev === next) return true;
+    if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) {
+      return false;
+    }
+    for (let i = 0; i < prev.length; i++) {
+      const a = prev[i];
+      const b = next[i];
+      if (
+        a.id_rekam_medis !== b.id_rekam_medis ||
+        (a.diagnosis || '') !== (b.diagnosis || '') ||
+        (a.hasil_pemeriksaan || '') !== (b.hasil_pemeriksaan || '') ||
+        (a.tanggal_periksa || '') !== (b.tanggal_periksa || '') ||
+        (a.poli_tujuan || '') !== (b.poli_tujuan || '') ||
+        (a.no_antrean || '') !== (b.no_antrean || '') ||
+        (a.nama_dokter || '') !== (b.nama_dokter || '')
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function loadSentResepMap() {
     try {
       const raw = sessionStorage.getItem(SENT_RESEP_STORAGE_KEY);
@@ -116,6 +139,35 @@
     }
   }
 
+  // Menyesuaikan tinggi textarea otomatis mengikuti panjang kalimat di desktop & mobile
+  function autoResize(node, _value) {
+    const resize = () => {
+      if (!node) return;
+      node.style.height = 'auto';
+      const isDesktop = window.innerWidth >= 640;
+      const minHeight = isDesktop ? 140 : 120;
+      const maxHeight = isDesktop ? 440 : 340;
+      const nextHeight = Math.min(Math.max(node.scrollHeight + 2, minHeight), maxHeight);
+      node.style.height = `${nextHeight}px`;
+    };
+
+    const scheduleResize = () => requestAnimationFrame(resize);
+
+    scheduleResize();
+    node.addEventListener('input', resize);
+    window.addEventListener('resize', resize);
+
+    return {
+      update() {
+        scheduleResize();
+      },
+      destroy() {
+        node.removeEventListener('input', resize);
+        window.removeEventListener('resize', resize);
+      },
+    };
+  }
+
   const user = $derived(auth.user);
 
   let antreanPoli = $state([]);
@@ -123,6 +175,7 @@
   let selectedPasien = $state(null);
   let patientSwitching = $state(false);
   let riwayatKlinis = $state([]);
+  let riwayatLoading = $state(false);
   let loading = $state(true);
   let refreshing = $state(false);
   let justRefreshed = $state(false);
@@ -143,6 +196,8 @@
 
   let activeController = null;
   let activeIsSilent = false;
+  let riwayatController = null;
+  let riwayatReqSeq = 0;
   let hasInitialFetch = false;
   let isDestroyed = false;
   let switchTimer = null;
@@ -286,6 +341,59 @@
     }
   }
 
+  async function fetchRiwayatKlinis(idPasien, { force = false, silent = false } = {}) {
+    if (isDestroyed || !idPasien) {
+      riwayatKlinis = [];
+      riwayatLoading = false;
+      return;
+    }
+
+    if (!force && riwayatCache.has(idPasien)) {
+      const cached = riwayatCache.get(idPasien);
+      if (!hasSameRiwayatPayload(riwayatKlinis, cached)) {
+        riwayatKlinis = cached;
+      }
+    } else if (!silent && !riwayatCache.has(idPasien)) {
+      riwayatKlinis = [];
+      riwayatLoading = true;
+    }
+
+    if (riwayatController) {
+      riwayatController.abort();
+    }
+
+    const controller = new AbortController();
+    riwayatController = controller;
+    const reqId = ++riwayatReqSeq;
+
+    try {
+      const res = await api.get(`/rekam-medis/riwayat/${idPasien}`, {
+        signal: controller.signal,
+      });
+
+      if (isDestroyed || controller.signal.aborted || reqId !== riwayatReqSeq) return;
+
+      const list = Array.isArray(res.data) ? res.data : [];
+      riwayatCache.set(idPasien, list);
+
+      if (selectedPasien?.id_pasien === idPasien && !hasSameRiwayatPayload(riwayatKlinis, list)) {
+        riwayatKlinis = list;
+      }
+    } catch (err) {
+      if (isDestroyed || controller.signal.aborted || isAbortError(err)) return;
+      if (!riwayatCache.has(idPasien) && selectedPasien?.id_pasien === idPasien) {
+        riwayatKlinis = [];
+      }
+    } finally {
+      if (riwayatController === controller) {
+        riwayatController = null;
+        if (!isDestroyed && reqId === riwayatReqSeq) {
+          riwayatLoading = false;
+        }
+      }
+    }
+  }
+
   async function loadWorkspaceData(
     preserveSelection = true,
     silent = false,
@@ -377,6 +485,9 @@
                 savedRmSnapshot = buildRmSnapshot(pemeriksaan);
               }
             }
+            if (refreshed.id_pasien) {
+              fetchRiwayatKlinis(refreshed.id_pasien, { force: true, silent: true });
+            }
           } else {
             selectPatient(listAntrean[0], false);
           }
@@ -433,6 +544,7 @@
       if (switchTimer) clearTimeout(switchTimer);
       if (syncedBadgeTimer) clearTimeout(syncedBadgeTimer);
       if (activeController) activeController.abort();
+      if (riwayatController) riwayatController.abort();
     };
   });
 
@@ -440,36 +552,14 @@
 
   $effect(() => {
     const idPasien = idPasienTerpilih;
-    if (!idPasien) {
-      riwayatKlinis = [];
-      return;
-    }
-
-    if (riwayatCache.has(idPasien)) {
-      riwayatKlinis = riwayatCache.get(idPasien);
-    } else {
-      riwayatKlinis = [];
-    }
-
-    const controller = new AbortController();
-    api
-      .get(`/rekam-medis/riwayat/${idPasien}`, { signal: controller.signal })
-      .then((res) => {
-        if (controller.signal.aborted || isDestroyed) return;
-        const list = Array.isArray(res.data) ? res.data : [];
-        riwayatCache.set(idPasien, list);
-        riwayatKlinis = list;
-      })
-      .catch((err) => {
-        if (controller.signal.aborted || isDestroyed || isAbortError(err)) return;
-        if (!riwayatCache.has(idPasien)) {
-          riwayatKlinis = [];
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
+    untrack(() => {
+      if (!idPasien) {
+        riwayatKlinis = [];
+        riwayatLoading = false;
+        return;
+      }
+      fetchRiwayatKlinis(idPasien, { force: true, silent: false });
+    });
   });
 
   // TAHAP 1 (MOD-03): Simpan Catatan Pemeriksaan & Rekam Medis
@@ -511,6 +601,7 @@
     saveRmLock = true;
     savingRm = true;
     try {
+      const pasienId = selectedPasien.id_pasien;
       const res = await api.post('/rekam-medis/simpan', {
         id_pendaftaran: selectedPasien.id_pendaftaran,
         keluhan_utama: selectedPasien.keluhan_awal || '-',
@@ -529,11 +620,16 @@
       savedRekamMedisId = idRm;
       savedRmSnapshot = buildRmSnapshot(pemeriksaan);
       rmFeedback = msg;
-      if (selectedPasien?.id_pasien) {
-        riwayatCache.delete(selectedPasien.id_pasien);
+
+      if (pasienId) {
+        riwayatCache.delete(pasienId);
       }
+
       toast.success(msg, 'Rekam Medis Tersimpan');
-      await loadWorkspaceData(true, true, false);
+      await Promise.all([
+        loadWorkspaceData(true, true, false),
+        pasienId ? fetchRiwayatKlinis(pasienId, { force: true, silent: true }) : Promise.resolve(),
+      ]);
       if (selectedPasien?.id_rekam_medis) {
         savedRekamMedisId = selectedPasien.id_rekam_medis;
       }
@@ -630,12 +726,15 @@
       ? pemeriksaan.catatan_resep_luar.trim() || DEFAULT_CATATAN_RESEP_LUAR
       : pemeriksaan.catatan_resep_luar.trim() || null;
 
+    const prevPasienId = selectedPasien.id_pasien;
+    const prevPendaftaranId = selectedPasien.id_pendaftaran;
+
     sendResepLock = true;
     sendingResep = true;
     try {
       const res = await api.post('/resep/kirim', {
         id_rekam_medis: savedRekamMedisId,
-        id_pendaftaran: selectedPasien.id_pendaftaran,
+        id_pendaftaran: prevPendaftaranId,
         catatan_resep_luar: catatanFinal,
         items: resepItems.map((it) => ({
           id_obat: Number(it.id_obat),
@@ -647,7 +746,7 @@
 
       const updatedMeta = {
         ...sentResepMap,
-        [selectedPasien.id_pendaftaran]: {
+        [prevPendaftaranId]: {
           isSemuaResepLuar,
           adaResepLuar,
           catatan_resep_luar: catatanFinal || '',
@@ -669,8 +768,18 @@
 
       resepFeedback = msg;
       resepItems = [];
+      if (prevPasienId) {
+        riwayatCache.delete(prevPasienId);
+      }
+
       toast.success(msg, isSemuaResepLuar ? 'Resep Luar Tercatat' : 'Resep Digital Terkirim');
       await loadWorkspaceData(false, true, false);
+
+      const activePasienId = selectedPasien?.id_pasien || prevPasienId;
+      if (activePasienId) {
+        riwayatCache.delete(activePasienId);
+        await fetchRiwayatKlinis(activePasienId, { force: true, silent: true });
+      }
     } catch (err) {
       const errData = err.response?.data;
       if (errData?.code === 'STOK_TIDAK_MENCUKUPI') {
@@ -1325,17 +1434,23 @@
               </div>
 
               <div class="space-y-2">
-                <label for="hasil-pemeriksaan" class="block text-sm font-semibold text-ink">
-                  Hasil Pemeriksaan Fisik & Anamnesis <span class="text-rose-600">*</span>
-                </label>
+                <div class="flex flex-wrap items-center justify-between gap-1.5">
+                  <label for="hasil-pemeriksaan" class="block text-sm font-semibold text-ink">
+                    Hasil Pemeriksaan Fisik & Anamnesis <span class="text-rose-600">*</span>
+                  </label>
+                  <span class="text-[11px] font-mono text-muted">
+                    {pemeriksaan.hasil_pemeriksaan.length} karakter
+                  </span>
+                </div>
                 <textarea
                   id="hasil-pemeriksaan"
-                  rows="3"
+                  rows="4"
                   required
                   disabled={sudahKirimResep}
+                  use:autoResize={pemeriksaan.hasil_pemeriksaan}
                   bind:value={pemeriksaan.hasil_pemeriksaan}
-                  placeholder="Tuliskan hasil pemeriksaan fisik, kondisi umum, dan tindakan medis..."
-                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-base sm:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-tealMed/25 focus:border-tealMed disabled:bg-slate-100 disabled:text-slate-500 transition-all"
+                  placeholder="Tuliskan hasil pemeriksaan fisik, kondisi umum, dan tindakan medis secara lengkap..."
+                  class="w-full min-h-[120px] sm:min-h-[140px] max-h-[340px] sm:max-h-[440px] overflow-y-auto resize-y px-3.5 py-3 sm:px-4 sm:py-3.5 rounded-2xl border border-slate-300 bg-white text-base sm:text-sm text-ink leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-tealMed/25 focus:border-tealMed disabled:bg-slate-100 disabled:text-slate-500 transition-colors"
                 ></textarea>
 
                 {#if !sudahKirimResep}
@@ -1584,7 +1699,7 @@
                             </button>
                           </div>
 
-                          <!-- Baris 2: Jumlah & Aturan Pakai (proporsional, tidak menyempit) -->
+                          <!-- Baris 2: Jumlah & Aturan Pakai -->
                           <div class="col-span-4 sm:col-span-3 min-w-0">
                             <label
                               for="resep-jumlah-{idx}"
@@ -1706,15 +1821,26 @@
               class="scroll-mt-16 lg:scroll-mt-4 bg-white border border-slate-200/90 rounded-3xl p-4 sm:p-6 shadow-card space-y-4"
             >
               <div
-                class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 pb-3 border-b border-slate-100"
+                class="flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 pb-3 border-b border-slate-100"
               >
-                <span class="w-6 h-6 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
-                  <History class="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-6 h-6 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+                    <History class="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                  </span>
+                  <span>Riwayat Pemeriksaan Klinis Pasien</span>
+                </div>
+                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200/80 text-[10px] font-semibold text-amber-800 shrink-0">
+                  <span class="live-dot shrink-0"></span>
+                  <span>Real Time</span>
                 </span>
-                <span>Riwayat Pemeriksaan Klinis Pasien</span>
               </div>
 
-              {#if riwayatKlinis.length === 0}
+              {#if riwayatLoading && riwayatKlinis.length === 0}
+                <div class="space-y-3 animate-pulse motion-reduce:animate-none">
+                  <div class="h-24 bg-slate-100 rounded-2xl"></div>
+                  <div class="h-24 bg-slate-100 rounded-2xl"></div>
+                </div>
+              {:else if riwayatKlinis.length === 0}
                 <p class="text-xs text-muted bg-slate-50 border border-dashed border-slate-200 rounded-2xl p-4 text-center">
                   Belum ada riwayat pemeriksaan sebelumnya untuk pasien ini.
                 </p>
@@ -1730,8 +1856,10 @@
                           {formatTanggal(rw.tanggal_periksa)}
                         </span>
                       </div>
-                      <p class="text-slate-800 break-words"><strong>Diagnosis:</strong> {rw.diagnosis}</p>
-                      <p class="text-slate-600 whitespace-pre-line leading-relaxed break-words">
+                      <p class="text-slate-800 [overflow-wrap:anywhere]">
+                        <strong>Diagnosis:</strong> {rw.diagnosis}
+                      </p>
+                      <p class="text-slate-600 whitespace-pre-line leading-relaxed [overflow-wrap:anywhere]">
                         <strong>Hasil Pemeriksaan:</strong>
                         {rw.hasil_pemeriksaan}
                       </p>
