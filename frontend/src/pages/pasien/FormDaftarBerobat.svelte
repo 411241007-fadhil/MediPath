@@ -25,6 +25,18 @@
 
   const INFO_PELAYANAN_CACHE_KEY = 'medipath_info_pelayanan_cache';
 
+  const fmtTanggalRingkas = new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  function formatTanggalRingkas(val) {
+    if (!val) return 'Hari Ini';
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? 'Hari Ini' : fmtTanggalRingkas.format(d);
+  }
+
   const daftarPoli = [
     {
       nama: 'Poli Umum',
@@ -205,12 +217,23 @@
         .catch(() => {});
     };
 
-    // Jika sudah terverifikasi, tunda sinkronisasi latar belakang agar muat awal tetap ringan
-    const delayMs = untrack(() => (Number(verifiedFlag) === 0 ? 0 : 1500));
-    const timer = setTimeout(runInitialSync, delayMs);
+    const perluCepat = untrack(() => Number(verifiedFlag) === 0);
+    if (perluCepat) {
+      runInitialSync();
+      return () => controller.abort();
+    }
+
+    const gunakanIdle = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function';
+    const timer = gunakanIdle
+      ? window.requestIdleCallback(runInitialSync, { timeout: 2200 })
+      : setTimeout(runInitialSync, 1500);
 
     return () => {
-      clearTimeout(timer);
+      if (gunakanIdle) {
+        window.cancelIdleCallback(timer);
+      } else {
+        clearTimeout(timer);
+      }
       controller.abort();
     };
   });
@@ -530,10 +553,12 @@
       <form onsubmit={handleSubmit} novalidate class="space-y-6">
         <!-- Langkah 1: Pilih Poliklinik -->
         <div class="space-y-2.5">
-          <span class="block text-sm font-bold text-ink">
+          <span id="label-pilih-poli" class="block text-sm font-bold text-ink">
             1. Pilih Poliklinik Tujuan <span class="text-rose-600">*</span>
           </span>
           <div
+            role="group"
+            aria-labelledby="label-pilih-poli"
             class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 {fieldErrors.poli
               ? 'p-2.5 rounded-2xl bg-rose-50/50 border border-rose-300'
               : ''}"
@@ -604,7 +629,7 @@
         </div>
 
         <!-- Langkah 2: Tanggal Kunjungan + Pintasan Cepat -->
-        <div class="daftar-deferred-section space-y-2.5">
+        <div class="space-y-2.5">
           <label for="tgl-kunjungan" class="block text-sm font-bold text-ink">
             2. Tanggal Kunjungan <span class="text-rose-600">*</span>
           </label>
@@ -665,7 +690,7 @@
         </div>
 
         <!-- Langkah 3: Keluhan Utama + Chip Keluhan Cepat -->
-        <div class="daftar-deferred-section space-y-2.5">
+        <div class="space-y-2.5">
           <label for="keluhan-awal" class="block text-sm font-bold text-ink">
             3. Keluhan Utama / Gejala yang Dirasakan <span class="text-rose-600">*</span>
           </label>
@@ -722,14 +747,7 @@
                   Ringkasan Pendaftaran • {activePoli.kode}
                 </p>
                 <p class="text-xs sm:text-sm font-bold text-ink truncate">
-                  {activePoli.nama} •
-                  {tanggalKunjungan
-                    ? new Date(tanggalKunjungan).toLocaleDateString('id-ID', {
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })
-                    : 'Hari Ini'}
+                  {activePoli.nama} • {formatTanggalRingkas(tanggalKunjungan)}
                 </p>
               </div>
             </div>
@@ -795,12 +813,11 @@
     display: none !important;
   }
 
-  :global(.board.daftar-board .ecg-trace-line) {
-    animation-delay: 1.8s;
+  :global(.board.daftar-board) {
+    contain: layout style;
   }
 
-  .daftar-deferred-section {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 180px;
+  :global(.board.daftar-board .ecg-trace-line) {
+    animation-delay: 1.8s;
   }
 </style>

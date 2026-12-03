@@ -35,6 +35,27 @@
   const POLL_INITIAL_DELAY_MS = 5000;
   const RIWAYAT_STEP = 10;
   const INFO_PELAYANAN_CACHE_KEY = 'medipath_info_pelayanan_cache';
+  const PASIEN_STATUS_CACHE_PREFIX = 'medipath_pasien_status_cache';
+
+  const fmtTanggalLengkap = new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  const fmtTanggalSingkat = new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+
+  function formatTanggal(val, lengkap = false) {
+    if (!val) return lengkap ? 'Hari Ini' : '-';
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return lengkap ? 'Hari Ini' : '-';
+    return lengkap ? fmtTanggalLengkap.format(d) : fmtTanggalSingkat.format(d);
+  }
 
   const tahapanAlur = [
     { key: 'loket', label: '1. Antrean Loket', desc: 'Menunggu panggilan poliklinik' },
@@ -78,6 +99,32 @@
       err?.name === 'CanceledError' ||
       err?.code === 'ERR_CANCELED'
     );
+  }
+
+  function getPasienStatusCacheKey(u) {
+    const uid = u?.id_user ?? u?.id ?? u?.nik ?? u?.email;
+    return uid ? `${PASIEN_STATUS_CACHE_PREFIX}_${uid}` : '';
+  }
+
+  function readCachedPasienStatus(u) {
+    const key = getPasienStatusCacheKey(u);
+    if (!key || typeof window === 'undefined') return null;
+    try {
+      const raw = window.sessionStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCachedPasienStatus(u, payload) {
+    const key = getPasienStatusCacheKey(u);
+    if (!key || !payload || typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.setItem(key, JSON.stringify(payload));
+    } catch {
+      // Abaikan jika storage dibatasi browser
+    }
   }
 
   function readCachedInfoPelayanan() {
@@ -241,15 +288,20 @@
     return 'menunggu';
   }
 
-  const initialVerified = untrack(() =>
-    auth.user?.is_verified !== undefined ? Number(auth.user.is_verified) : 1
-  );
+  const initialUserSnapshot = untrack(() => auth.user);
+  const initialVerified =
+    initialUserSnapshot?.is_verified !== undefined ? Number(initialUserSnapshot.is_verified) : 1;
   const initialInfoPelayanan = readCachedInfoPelayanan();
+  const initialStatusCache = readCachedPasienStatus(initialUserSnapshot);
+  const initialCachedAntrean = initialStatusCache?.antreanAktif ?? null;
+  const initialCachedRiwayat = Array.isArray(initialStatusCache?.riwayat)
+    ? initialStatusCache.riwayat
+    : [];
 
-  let antreanAktif = $state(null);
-  let riwayatList = $state([]);
+  let antreanAktif = $state(initialCachedAntrean);
+  let riwayatList = $state(initialCachedRiwayat);
   let infoPelayanan = $state(initialInfoPelayanan);
-  let loading = $state(true);
+  let loading = $state(!initialStatusCache);
   let visibleRiwayatLimit = $state(RIWAYAT_STEP);
 
   let verifiedFlag = $state(initialVerified);
@@ -264,8 +316,8 @@
   let activeController = null;
   let activeIsSilent = false;
   let isDestroyed = false;
-  let lastAntreanSig = '';
-  let lastRiwayatSig = '';
+  let lastAntreanSig = initialStatusCache ? buildAntreanSignature(initialCachedAntrean) : '';
+  let lastRiwayatSig = initialStatusCache ? buildRiwayatSignature(initialCachedRiwayat) : '';
   let lastInfoSig = buildInfoSignature(initialInfoPelayanan);
 
   let statusSectionEl = $state(null);
@@ -301,7 +353,10 @@
     ].filter(([, el]) => el);
     if (!targets.length) return;
 
-    const onScroll = () => {
+    let rafId = null;
+
+    const evaluateScroll = () => {
+      rafId = null;
       if (isProgrammaticScroll) return;
 
       const viewportH = Math.max(
@@ -330,12 +385,17 @@
       activeSection = current;
     };
 
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', onScroll, { passive: true });
+    const scheduleScrollEval = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(evaluateScroll);
+    };
+
+    window.addEventListener('scroll', scheduleScrollEval, { passive: true });
+    window.addEventListener('resize', scheduleScrollEval, { passive: true });
     return () => {
-      window.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', onScroll);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleScrollEval);
+      window.removeEventListener('resize', scheduleScrollEval);
       clearTimeout(programmaticScrollTimer);
     };
   });
@@ -544,6 +604,71 @@
     }
   }
 
+  function applyStatusPayload(data, { isManualRefresh = false } = {}) {
+    const nextAntrean = data?.antreanAktif || null;
+    const nextRiwayat = Array.isArray(data?.riwayat) ? data.riwayat : [];
+
+    const nextAntreanSig = buildAntreanSignature(nextAntrean);
+    const nextRiwayatSig = buildRiwayatSignature(nextRiwayat);
+
+    if (nextAntreanSig !== lastAntreanSig) {
+      lastAntreanSig = nextAntreanSig;
+      antreanAktif = nextAntrean;
+    }
+
+    if (nextRiwayatSig !== lastRiwayatSig) {
+      lastRiwayatSig = nextRiwayatSig;
+      riwayatList = nextRiwayat;
+    }
+
+    writeCachedPasienStatus(auth.user, {
+      antreanAktif: nextAntrean,
+      riwayat: nextRiwayat,
+    });
+
+    const isInitial = !hasInitialStatusSync;
+    hasInitialStatusSync = true;
+    notifyAntreanTransition(nextAntrean, {
+      isInitial,
+      isManualRefresh: isManualRefresh && !isInitial,
+    });
+  }
+
+  function applyInfoPayload(data) {
+    const nextInfo = data || null;
+    const nextInfoSig = buildInfoSignature(nextInfo);
+    if (nextInfoSig !== lastInfoSig) {
+      lastInfoSig = nextInfoSig;
+      infoPelayanan = nextInfo;
+      writeCachedInfoPelayanan(nextInfo);
+    }
+  }
+
+  function applyProfilePayload(data, manualVerifyCheck = false) {
+    if (!data) return;
+    const latestVerified = data.is_verified !== undefined ? Number(data.is_verified) : 1;
+
+    verifiedFlag = latestVerified;
+    if (Number(auth.user?.is_verified) !== latestVerified) {
+      updateUser({ is_verified: latestVerified });
+    }
+
+    if (prevVerified === 0 && latestVerified === 1) {
+      clearUnverifiedWarned(auth.user);
+      toast.success(
+        'Identitas akun Anda telah diverifikasi oleh Admin Loket. Anda sekarang dapat mendaftar berobat dan mengambil nomor antrean.',
+        'Akun Berhasil Diverifikasi'
+      );
+    } else if (manualVerifyCheck && latestVerified === 0) {
+      toast.info(
+        'Status akun masih Menunggu Verifikasi. Silakan tunjukkan KTP/NIK ke petugas loket Puskesmas Jatirangga.',
+        'Belum Diverifikasi'
+      );
+    }
+
+    prevVerified = latestVerified;
+  }
+
   async function loadDataPasien(silent = false, manualVerifyCheck = false, externalSignal = null) {
     if (isDestroyed) return;
     if (silent && activeController && !activeIsSilent) return;
@@ -565,10 +690,39 @@
     activeController = controller;
     activeIsSilent = silent;
 
-    if (!silent) loading = true;
+    const isInitialLoad = !hasInitialStatusSync && !silent && !manualVerifyCheck;
+    if (!silent && !initialStatusCache) loading = true;
+    else if (!silent && !isInitialLoad) loading = true;
     if (manualVerifyCheck) checkingVerify = true;
 
     try {
+      // Pada muat awal, prioritaskan status antrean pasien agar kartu LCP tergambar paling cepat
+      if (isInitialLoad) {
+        const statusRes = await api.get('/antrean/pasien-saya', { signal: controller.signal });
+        if (isDestroyed || controller.signal.aborted) return;
+
+        applyStatusPayload(statusRes.data, { isManualRefresh: false });
+        loading = false;
+
+        const muatMetadataSekunder = async () => {
+          if (isDestroyed || controller.signal.aborted) return;
+          const [infoRes, profileRes] = await Promise.allSettled([
+            api.get('/antrean/info-pelayanan', { signal: controller.signal }),
+            api.get('/auth/profile', { signal: controller.signal }),
+          ]);
+          if (isDestroyed || controller.signal.aborted) return;
+          if (infoRes.status === 'fulfilled') applyInfoPayload(infoRes.value.data);
+          if (profileRes.status === 'fulfilled') applyProfilePayload(profileRes.value.data, false);
+        };
+
+        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(muatMetadataSekunder, { timeout: 800 });
+        } else {
+          setTimeout(muatMetadataSekunder, 120);
+        }
+        return;
+      }
+
       const [statusRes, infoRes, profileRes] = await Promise.allSettled([
         api.get('/antrean/pasien-saya', { signal: controller.signal }),
         api.get('/antrean/info-pelayanan', { signal: controller.signal }),
@@ -578,67 +732,17 @@
       if (isDestroyed || controller.signal.aborted) return;
 
       if (statusRes.status === 'fulfilled') {
-        const nextAntrean = statusRes.value.data?.antreanAktif || null;
-        const nextRiwayat = Array.isArray(statusRes.value.data?.riwayat)
-          ? statusRes.value.data.riwayat
-          : [];
-
-        const nextAntreanSig = buildAntreanSignature(nextAntrean);
-        const nextRiwayatSig = buildRiwayatSignature(nextRiwayat);
-
-        if (nextAntreanSig !== lastAntreanSig) {
-          lastAntreanSig = nextAntreanSig;
-          antreanAktif = nextAntrean;
-        }
-
-        if (nextRiwayatSig !== lastRiwayatSig) {
-          lastRiwayatSig = nextRiwayatSig;
-          riwayatList = nextRiwayat;
-        }
-
-        const isInitial = !hasInitialStatusSync;
-        hasInitialStatusSync = true;
-        notifyAntreanTransition(nextAntrean, {
-          isInitial,
-          isManualRefresh: !silent && !manualVerifyCheck && !isInitial,
+        applyStatusPayload(statusRes.value.data, {
+          isManualRefresh: !silent && !manualVerifyCheck,
         });
       }
 
       if (infoRes.status === 'fulfilled') {
-        const nextInfo = infoRes.value.data || null;
-        const nextInfoSig = buildInfoSignature(nextInfo);
-        if (nextInfoSig !== lastInfoSig) {
-          lastInfoSig = nextInfoSig;
-          infoPelayanan = nextInfo;
-          writeCachedInfoPelayanan(nextInfo);
-        }
+        applyInfoPayload(infoRes.value.data);
       }
 
-      if (profileRes.status === 'fulfilled' && profileRes.value.data) {
-        const latestVerified =
-          profileRes.value.data.is_verified !== undefined
-            ? Number(profileRes.value.data.is_verified)
-            : 1;
-
-        verifiedFlag = latestVerified;
-        if (Number(auth.user?.is_verified) !== latestVerified) {
-          updateUser({ is_verified: latestVerified });
-        }
-
-        if (prevVerified === 0 && latestVerified === 1) {
-          clearUnverifiedWarned(auth.user);
-          toast.success(
-            'Identitas akun Anda telah diverifikasi oleh Admin Loket. Anda sekarang dapat mendaftar berobat dan mengambil nomor antrean.',
-            'Akun Berhasil Diverifikasi'
-          );
-        } else if (manualVerifyCheck && latestVerified === 0) {
-          toast.info(
-            'Status akun masih Menunggu Verifikasi. Silakan tunjukkan KTP/NIK ke petugas loket Puskesmas Jatirangga.',
-            'Belum Diverifikasi'
-          );
-        }
-
-        prevVerified = latestVerified;
+      if (profileRes.status === 'fulfilled') {
+        applyProfilePayload(profileRes.value.data, manualVerifyCheck);
       }
     } catch (err) {
       if (isDestroyed || isAbortError(err)) return;
@@ -1086,16 +1190,7 @@
                     </p>
                     <p class="text-xs sm:text-[13px] text-white/75 flex items-center gap-1.5 mt-1">
                       <Calendar class="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {antreanAktif.tanggal_kunjungan
-                          ? new Date(antreanAktif.tanggal_kunjungan).toLocaleDateString('id-ID', {
-                              weekday: 'long',
-                              day: 'numeric',
-                              month: 'long',
-                              year: 'numeric',
-                            })
-                          : 'Hari Ini'}
-                      </span>
+                      <span>{formatTanggal(antreanAktif.tanggal_kunjungan, true)}</span>
                     </p>
                   </div>
                 </div>
@@ -1408,14 +1503,7 @@
                     <span>{item.poli_tujuan}</span>
                   </span>
                   <span class="text-xs text-muted">
-                    •
-                    {item.tanggal_kunjungan
-                      ? new Date(item.tanggal_kunjungan).toLocaleDateString('id-ID', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })
-                      : '-'}
+                    • {formatTanggal(item.tanggal_kunjungan, false)}
                   </span>
                 </div>
 

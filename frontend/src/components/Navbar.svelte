@@ -37,6 +37,9 @@
   ];
 
   const user = $derived(auth.user);
+  const role = $derived(user?.role);
+  const namaLengkap = $derived(user?.nama_lengkap);
+  const poli = $derived(user?.poli);
 
   let isDesktop = $state(typeof window !== 'undefined' ? window.innerWidth >= 1024 : false);
 
@@ -57,12 +60,12 @@
   }
 
   const isUnverifiedPasien = $derived(
-    user?.role === 'pasien' && user?.is_verified !== undefined && Number(user.is_verified) === 0
+    role === 'pasien' && user?.is_verified !== undefined && Number(user.is_verified) === 0
   );
 
-  const initials = $derived(inisialDari(user?.nama_lengkap, 'U'));
+  const initials = $derived(inisialDari(namaLengkap, 'U'));
 
-  const homePath = $derived(homeByRole[user?.role] || '/');
+  const homePath = $derived(homeByRole[role] || '/');
 
   function blockedDaftar() {
     toast.warning(
@@ -72,7 +75,7 @@
   }
 
   const items = $derived.by(() => {
-    switch (user?.role) {
+    switch (role) {
       case 'pasien':
         return [
           { to: '/pasien', end: true, label: 'Beranda', short: 'Beranda', icon: Home },
@@ -143,10 +146,14 @@
 
   $effect(() => {
     if (!isDesktop || !navListEl) return;
+    let active = true;
     const ro = new ResizeObserver(scheduleMeasurePill);
     ro.observe(navListEl);
-    document.fonts?.ready?.then(scheduleMeasurePill);
+    document.fonts?.ready?.then(() => {
+      if (active) scheduleMeasurePill();
+    });
     return () => {
+      active = false;
       ro.disconnect();
       if (pillRaf) {
         cancelAnimationFrame(pillRaf);
@@ -169,7 +176,7 @@
 
   // Gestur swipe horizontal mobile/tablet untuk berpindah halaman pada dok bawah
   $effect(() => {
-    if (isDesktop || !user || items.length <= 1) return;
+    if (isDesktop || !role || items.length <= 1) return;
 
     let startX = null;
     let startY = 0;
@@ -230,7 +237,7 @@
       }
 
       navigate(targetItem.to);
-      window.scrollTo({ top: 0, behavior: 'instant' });
+      window.scrollTo(0, 0);
     };
 
     const onTouchCancel = () => {
@@ -254,18 +261,27 @@
     };
   });
 
-  function onWindowKey(e) {
-    if (alurOpen && e.key === 'Escape') alurOpen = false;
-  }
-  function onWindowClick(e) {
-    if (alurOpen && !e.target.closest?.('[data-alur]')) alurOpen = false;
-  }
+  // Listener global hanya dipasang saat popover alur loket terbuka
+  $effect(() => {
+    if (!alurOpen) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') alurOpen = false;
+    };
+    const onClick = (e) => {
+      if (!e.target?.closest?.('[data-alur]')) alurOpen = false;
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('click', onClick);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('click', onClick);
+    };
+  });
+
   const currentLabel = $derived(
-    activeIndex >= 0 ? items[activeIndex].label : roleLabels[user?.role] || 'MediPath'
+    activeIndex >= 0 ? items[activeIndex].label : roleLabels[role] || 'MediPath'
   );
 </script>
-
-<svelte:window onkeydown={onWindowKey} onclick={onWindowClick} />
 
 <a
   href="#konten-utama"
@@ -305,7 +321,13 @@
               {@const Icon = item.icon}
               <li data-nav-item>
                 {#if item.locked}
-                  <button type="button" onclick={blockedDaftar} class="nav-link" title={item.label}>
+                  <button
+                    type="button"
+                    onclick={blockedDaftar}
+                    class="nav-link"
+                    title={item.label}
+                    aria-label="{item.label} (terkunci, menunggu verifikasi)"
+                  >
                     <Icon class="w-[18px] h-[18px] shrink-0 text-amber-600" />
                     <span class="2xl:hidden">{item.short}</span>
                     <span class="hidden 2xl:inline">{item.label}</span>
@@ -329,7 +351,7 @@
         </nav>
 
         <div class="nav-island flex items-center gap-1.5 h-14 pl-2 pr-2 rounded-full shrink-0">
-          {#if user.role === 'admin_loket'}
+          {#if role === 'admin_loket'}
             <div class="relative" data-alur>
               <button
                 type="button"
@@ -370,7 +392,8 @@
           <a
             href="/profil"
             use:link
-            title={user.nama_lengkap}
+            title={namaLengkap}
+            aria-label="Detail akun {namaLengkap || 'Pengguna'}"
             class="group flex items-center gap-2.5 h-11 pl-1 pr-3 rounded-full hover:bg-sky-50/80 transition-colors"
           >
             <span
@@ -379,9 +402,9 @@
               {initials}
             </span>
             <span class="hidden xl:block min-w-0 text-left leading-tight max-w-[16rem]">
-              <span class="block text-[13px] font-bold text-[#072448] truncate">{user.nama_lengkap}</span>
+              <span class="block text-[13px] font-bold text-[#072448] truncate">{namaLengkap}</span>
               <span class="block text-[11px] text-slate-500 truncate">
-                {roleLabels[user.role]}{user.poli ? `, ${user.poli}` : ''}
+                {roleLabels[role]}{poli ? `, ${poli}` : ''}
               </span>
             </span>
           </a>
@@ -414,7 +437,7 @@
           <a
             href="/profil"
             use:link
-            aria-label="Detail akun {user.nama_lengkap}"
+            aria-label="Detail akun {namaLengkap || 'Pengguna'}"
             class="w-11 h-11 rounded-full bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white font-heading font-extrabold text-xs ring-2 ring-white flex items-center justify-center shadow-xs"
           >
             {initials}
@@ -443,7 +466,7 @@
         >
           <li
             aria-hidden="true"
-            class="dock-pill absolute top-1.5 bottom-1.5 left-1.5 rounded-[1.2rem]"
+            class="dock-pill absolute top-1.5 bottom-1.5 left-1.5 rounded-[1.2rem] motion-reduce:!transition-none"
             style="width: calc((100% - 0.75rem) / {items.length}); transform: translate3d({Math.max(activeIndex, 0) * 100}%, 0, 0); opacity: {activeIndex >= 0 ? 1 : 0}; transition: transform 0.4s cubic-bezier(0.34, 1.3, 0.64, 1), opacity 0.2s ease;"
           ></li>
 
@@ -451,7 +474,12 @@
             {@const Icon = item.icon}
             <li class="min-w-0">
               {#if item.locked}
-                <button type="button" onclick={blockedDaftar} class="dock-item w-full !text-amber-600">
+                <button
+                  type="button"
+                  onclick={blockedDaftar}
+                  aria-label="{item.label} (terkunci, menunggu verifikasi)"
+                  class="dock-item w-full !text-amber-600"
+                >
                   <Icon class="w-5 h-5" />
                   <span>{item.short}</span>
                 </button>

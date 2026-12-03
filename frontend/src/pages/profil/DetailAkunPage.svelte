@@ -39,7 +39,7 @@
       subtitle: 'Kelola data kependudukan, kontak aktif, dan keamanan akun berobat Anda.',
       home: '/pasien',
       homeLabel: 'Kembali ke Portal Pasien',
-      badgeBg: 'bg-sky-400/20 text-sky-100 border-sky-300/30',
+      badgeBg: 'bg-slate-950/30 text-white border-white/25',
       accentText: 'text-[#0D4A8C]',
       accentSoft: 'bg-sky-50 text-[#0D4A8C] border-sky-200/80',
     },
@@ -49,7 +49,7 @@
       subtitle: 'Kelola identitas petugas loket, NIP kepegawaian, dan kredensial akses sistem.',
       home: '/admin',
       homeLabel: 'Kembali ke Workspace Loket',
-      badgeBg: 'bg-indigo-400/20 text-indigo-100 border-indigo-300/30',
+      badgeBg: 'bg-slate-950/30 text-white border-white/25',
       accentText: 'text-indigo-700',
       accentSoft: 'bg-indigo-50 text-indigo-700 border-indigo-200/80',
     },
@@ -59,7 +59,7 @@
       subtitle: 'Kelola kredensial STR, penugasan poliklinik, dan keamanan akun praktik.',
       home: '/dokter',
       homeLabel: 'Kembali ke Workspace Dokter',
-      badgeBg: 'bg-cyan-400/20 text-cyan-100 border-cyan-300/30',
+      badgeBg: 'bg-slate-950/30 text-white border-white/25',
       accentText: 'text-tealMed',
       accentSoft: 'bg-cyan-50 text-cyan-800 border-cyan-200/80',
     },
@@ -69,7 +69,7 @@
       subtitle: 'Kelola kredensial SIKA, identitas petugas farmasi, dan keamanan akun.',
       home: '/apoteker',
       homeLabel: 'Kembali ke Workspace Farmasi',
-      badgeBg: 'bg-emerald-400/20 text-emerald-100 border-emerald-300/30',
+      badgeBg: 'bg-slate-950/30 text-white border-white/25',
       accentText: 'text-emerald-700',
       accentSoft: 'bg-emerald-50 text-emerald-700 border-emerald-200/80',
     },
@@ -211,7 +211,7 @@
       subtitle: 'Kelola informasi profil dan keamanan akun Anda.',
       home: '/',
       homeLabel: 'Kembali ke Beranda',
-      badgeBg: 'bg-white/15 text-white border-white/25',
+      badgeBg: 'bg-slate-950/30 text-white border-white/25',
       accentText: 'text-tealMed',
       accentSoft: 'bg-slate-100 text-slate-700 border-slate-200',
     }
@@ -256,11 +256,13 @@
     activeWarningToastId = toast.warning(message, title);
   }
 
+  // Segarkan data profil setelah first paint agar tidak memblokir FCP/LCP di CPU mobile
   $effect(() => {
     const controller = new AbortController();
     let active = true;
 
-    untrack(async () => {
+    const sinkronProfil = async () => {
+      if (!active || controller.signal.aborted) return;
       try {
         const res = await api.get('/auth/profile', { signal: controller.signal });
         const profile = res.data?.user || res.data || {};
@@ -293,13 +295,29 @@
           console.error('Gagal memuat profil:', err);
         }
       }
-    });
+    };
+
+    const gunakanIdle = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function';
+    const timerId = gunakanIdle
+      ? window.requestIdleCallback(sinkronProfil, { timeout: 900 })
+      : setTimeout(sinkronProfil, 120);
 
     return () => {
       active = false;
+      if (gunakanIdle) {
+        window.cancelIdleCallback(timerId);
+      } else {
+        clearTimeout(timerId);
+      }
       controller.abort();
       clearWarningToast();
     };
+  });
+
+  $effect(() => {
+    if (form.tanggal_lahir && fieldErrors.tanggal_lahir && isTanggalLahirValid(form.tanggal_lahir)) {
+      untrack(() => clearFieldFeedback('tanggal_lahir'));
+    }
   });
 
   function clearFieldFeedback(fieldName) {
@@ -630,7 +648,7 @@
     <div class="bg-white border border-slate-200/90 rounded-3xl shadow-card overflow-hidden">
       <!-- Hero Banner dengan Efek Denyut Jantung (ECG) -->
       <div
-        class="akun-hero relative overflow-hidden bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#0277BD] text-white p-6 sm:p-8"
+        class="akun-hero relative overflow-hidden bg-gradient-to-br from-[#072448] via-[#0D4A8C] to-[#075896] text-white p-6 sm:p-8"
       >
         <div
           aria-hidden="true"
@@ -674,13 +692,13 @@
 
         <div class="relative z-10 flex flex-col gap-5">
           <div class="flex flex-wrap items-center justify-between gap-2.5">
-            <div class="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-sky-200">
+            <div class="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-white/95">
               <Activity class="w-4 h-4 text-emerald-300 heartbeat-icon" />
               <span>{meta.unit}</span>
             </div>
 
             <div
-              class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-[11px] font-semibold text-sky-50"
+              class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950/30 border border-white/25 text-[11px] font-semibold text-white"
             >
               <span class="relative flex h-2 w-2">
                 <span
@@ -718,7 +736,7 @@
                 <h1 class="font-heading text-xl sm:text-2xl font-extrabold mt-1.5 leading-snug break-words">
                   {form.nama_lengkap || 'Detail Akun Pengguna'}
                 </h1>
-                <p class="text-xs text-sky-100/90 font-mono mt-1 break-all sm:break-normal">
+                <p class="text-xs text-white/90 font-mono mt-1 break-all sm:break-normal">
                   @{form.username || '-'} • {form.email || '-'}
                 </p>
               </div>
@@ -728,71 +746,71 @@
           <!-- Ringkasan Kredensial Cepat Sesuai Role -->
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
             {#if currentRole === 'pasien'}
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">NIK Kependudukan</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">NIK Kependudukan</p>
                 <p class="text-xs sm:text-sm font-mono font-bold text-white mt-0.5 truncate">
                   {form.nik || 'Belum dilengkapi'}
                 </p>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Usia & Gender</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">Usia & Gender</p>
                 <p class="text-xs sm:text-sm font-semibold text-white mt-0.5">
                   {usiaPasien !== null ? `${usiaPasien} Tahun` : '-'} • {form.jenis_kelamin}
                 </p>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Kontak Aktif</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">Kontak Aktif</p>
                 <p class="text-xs sm:text-sm font-mono font-semibold text-white mt-0.5 truncate">
                   {form.no_hp || 'Belum diisi'}
                 </p>
               </div>
             {:else if currentRole === 'dokter'}
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Poliklinik Tugas</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">Poliklinik Tugas</p>
                 <p class="text-xs sm:text-sm font-bold text-white mt-0.5">{form.poli || 'Poli Umum'}</p>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Nomor STR</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">Nomor STR</p>
                 <p class="text-xs sm:text-sm font-mono font-bold text-white mt-0.5 truncate">
                   {form.nomor_str || 'Belum tercatat'}
                 </p>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">NIP Kepegawaian</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">NIP Kepegawaian</p>
                 <p class="text-xs sm:text-sm font-mono font-semibold text-white mt-0.5 truncate">
                   {form.nip || 'Belum tercatat'}
                 </p>
               </div>
             {:else if currentRole === 'apoteker'}
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Unit Pelayanan</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">Unit Pelayanan</p>
                 <p class="text-xs sm:text-sm font-bold text-white mt-0.5">Instalasi Farmasi</p>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Nomor SIKA</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">Nomor SIKA</p>
                 <p class="text-xs sm:text-sm font-mono font-bold text-white mt-0.5 truncate">
                   {form.nomor_sika || 'Belum tercatat'}
                 </p>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">NIP Kepegawaian</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">NIP Kepegawaian</p>
                 <p class="text-xs sm:text-sm font-mono font-semibold text-white mt-0.5 truncate">
                   {form.nip || 'Belum tercatat'}
                 </p>
               </div>
             {:else}
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Unit Pelayanan</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">Unit Pelayanan</p>
                 <p class="text-xs sm:text-sm font-bold text-white mt-0.5">Loket Pendaftaran</p>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">NIP Kepegawaian</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">NIP Kepegawaian</p>
                 <p class="text-xs sm:text-sm font-mono font-bold text-white mt-0.5 truncate">
                   {form.nip || 'Belum tercatat'}
                 </p>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl bg-white/10 border border-white/15">
-                <p class="text-[10px] uppercase tracking-wider text-sky-200 font-semibold">Wewenang Sistem</p>
+              <div class="px-3.5 py-2.5 rounded-2xl bg-slate-950/25 border border-white/15">
+                <p class="text-[10px] uppercase tracking-wider text-white/90 font-semibold">Wewenang Sistem</p>
                 <p class="text-xs sm:text-sm font-semibold text-white mt-0.5">Antrean & Verifikasi</p>
               </div>
             {/if}
@@ -989,7 +1007,6 @@
                   bind:value={form.tanggal_lahir}
                   showAge={false}
                   invalid={tanggalLahirTidakValid}
-                  onchange={() => clearFieldFeedback('tanggal_lahir')}
                 />
                 {#if fieldErrors.tanggal_lahir}
                   <p class="text-xs text-rose-700 mt-1.5">{fieldErrors.tanggal_lahir}</p>

@@ -371,6 +371,7 @@ textarea::placeholder {
   .board {
     position: relative;
     isolation: isolate;
+    contain: layout style;
     overflow: hidden;
     color: #fff;
     background-image: radial-gradient(60% 90% at 100% 0%, rgb(34 187 210 / 0.55), transparent 62%),
@@ -397,6 +398,7 @@ textarea::placeholder {
     height: 62%;
     opacity: 0.16;
     pointer-events: none;
+    will-change: transform;
     background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='120' viewBox='0 0 520 120' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 84H150l12-6 10 6h38l10 0 8-52 12 92 10-40h50l10-8 12 8H520'/%3E%3C/svg%3E")
       repeat-x left bottom / 520px 100%;
     animation: ecg 9s linear 1.8s infinite;
@@ -597,6 +599,7 @@ textarea::placeholder {
   inset: 0;
   border-radius: 9999px;
   background: inherit;
+  will-change: transform, opacity;
   animation: beacon-scale 2.4s var(--ease-soft) 1.5s infinite;
 }
 .on-dark .live-dot {

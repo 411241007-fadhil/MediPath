@@ -26,32 +26,38 @@
   ];
   const HARI = ['SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB', 'MIN'];
 
+  const NOW = new Date();
+  const NOW_YEAR = NOW.getFullYear();
+  const NOW_MONTH = NOW.getMonth();
+  const NOW_DAY = NOW.getDate();
+
   const pad = (n) => String(n).padStart(2, '0');
-  const batasUsiaIso = (usia) => {
-    const d = new Date();
-    const y = d.getFullYear() - usia;
-    const m = d.getMonth() + 1;
-    const day = d.getDate();
-    const cek = new Date(y, m - 1, day);
-    if (cek.getMonth() !== m - 1) {
+
+  function batasUsiaIso(usia) {
+    const y = NOW_YEAR - usia;
+    const m = NOW_MONTH + 1;
+    const cek = new Date(y, NOW_MONTH, NOW_DAY);
+    if (cek.getMonth() !== NOW_MONTH) {
       return `${y}-${pad(m)}-28`;
     }
-    return `${y}-${pad(m)}-${pad(day)}`;
-  };
+    return `${y}-${pad(m)}-${pad(NOW_DAY)}`;
+  }
+
   const maxIso = $derived(max ?? batasUsiaIso(minAge));
 
   let digits = $state('');
   let touched = $state(false);
   let open = $state(false);
   let step = $state('days'); // 'days' | 'years' | 'months'
-  let viewYear = $state(new Date().getFullYear() - 17);
-  let viewMonth = $state(new Date().getMonth());
+  let viewYear = $state(NOW_YEAR - 17);
+  let viewMonth = $state(NOW_MONTH);
   let rootEl = $state(null);
+  let triggerBtnEl = $state(null);
   let yearScrollEl = $state(null);
   let viewportEl = $state(null);
   let trackEl = $state(null);
 
-  // State geser 60 fps (GPU translate3d + requestAnimationFrame)
+  // State geser 60 fps mobile (GPU translate3d + requestAnimationFrame)
   let dragX = $state(0);
   let isDragging = $state(false);
   let isAnimating = $state(false);
@@ -69,13 +75,17 @@
   };
   const toIso = (d) => `${d.slice(4, 8)}-${d.slice(2, 4)}-${d.slice(0, 2)}`;
 
-  function isValidIso(iso) {
+  function cekTanggalIso(iso) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-    if (!m) return false;
+    if (!m) return { valid: false, reason: 'format' };
     const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
     const dt = new Date(y, mo - 1, d);
-    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return false;
-    return iso >= min && iso <= maxIso;
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) {
+      return { valid: false, reason: 'calendar' };
+    }
+    if (iso > maxIso) return { valid: false, reason: 'max' };
+    if (iso < min) return { valid: false, reason: 'min' };
+    return { valid: true, reason: '' };
   }
 
   const display = $derived(
@@ -84,9 +94,11 @@
       (digits.length > 4 ? '/' + digits.slice(4, 8) : '')
   );
   const complete = $derived(digits.length === 8);
-  const valid = $derived(complete && isValidIso(toIso(digits)));
-  const hasChosenDate = $derived(complete && /^\d{4}-\d{2}-\d{2}$/.test(toIso(digits)));
-  const chosenIso = $derived(hasChosenDate ? toIso(digits) : '');
+  const chosenIso = $derived(complete ? toIso(digits) : '');
+  const validationState = $derived(
+    complete ? cekTanggalIso(chosenIso) : { valid: false, reason: '' }
+  );
+  const valid = $derived(complete && validationState.valid);
   const bad = $derived((complete && !valid) || (invalid && !valid));
 
   $effect(() => {
@@ -99,20 +111,12 @@
 
   const errorText = $derived.by(() => {
     if (!complete || valid) return '';
-    const iso = toIso(digits);
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-    if (!m) return 'Tanggal tidak valid. Periksa hari, bulan, dan tahunnya.';
-    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-    const dt = new Date(y, mo - 1, d);
-    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) {
-      return 'Tanggal tidak valid. Periksa hari, bulan, dan tahunnya.';
-    }
-    if (iso > maxIso) {
+    if (validationState.reason === 'max') {
       return max
         ? 'Tanggal melebihi batas maksimal yang diizinkan.'
         : `Usia minimal ${minAge} tahun sesuai kepemilikan KTP.`;
     }
-    if (iso < min) {
+    if (validationState.reason === 'min') {
       return 'Tahun lahir tidak boleh sebelum 1900.';
     }
     return 'Tanggal tidak valid. Periksa hari, bulan, dan tahunnya.';
@@ -120,11 +124,9 @@
 
   const preview = $derived.by(() => {
     if (!valid) return '';
-    const iso = toIso(digits);
-    const [y, m, d] = iso.split('-').map(Number);
-    const now = new Date();
-    let umur = now.getFullYear() - y;
-    if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) umur -= 1;
+    const [y, m, d] = chosenIso.split('-').map(Number);
+    let umur = NOW_YEAR - y;
+    if (NOW_MONTH + 1 < m || (NOW_MONTH + 1 === m && NOW_DAY < d)) umur -= 1;
     const tgl = `${d} ${BULAN[m - 1]} ${y}`;
     return showAge && umur >= 0 ? `${tgl} · ${umur} tahun` : tgl;
   });
@@ -227,7 +229,8 @@
     touched = true;
     digits = e.target.value.replace(/\D/g, '').slice(0, 8);
     e.target.value = display;
-    value = complete && isValidIso(toIso(digits)) ? toIso(digits) : '';
+    const iso = complete ? toIso(digits) : '';
+    value = complete && cekTanggalIso(iso).valid ? iso : '';
   }
 
   function clearDate() {
@@ -252,14 +255,21 @@
     dragX = 0;
   }
 
+  function closeCalendar(restoreFocus = false) {
+    resetSlideState();
+    open = false;
+    if (restoreFocus) {
+      triggerBtnEl?.focus();
+    }
+  }
+
   function toggleCalendar() {
     if (open) {
-      resetSlideState();
-      open = false;
+      closeCalendar(false);
       return;
     }
 
-    if (chosenIso) {
+    if (chosenIso && /^\d{4}-\d{2}-\d{2}$/.test(chosenIso)) {
       viewYear = Number(chosenIso.slice(0, 4));
       viewMonth = Number(chosenIso.slice(5, 7)) - 1;
     } else {
@@ -334,9 +344,8 @@
     if (!cell.inMonth || isDragging) return;
     touched = true;
     digits = fromIso(cell.iso);
-    value = isValidIso(cell.iso) ? cell.iso : '';
-    resetSlideState();
-    open = false;
+    value = cekTanggalIso(cell.iso).valid ? cell.iso : '';
+    closeCalendar(false);
   }
 
   function onCalendarTouchStart(e) {
@@ -415,7 +424,7 @@
     }
   });
 
-  // Kunci scroll halaman belakang saat modal kalender terbuka di mobile
+  // Kunci scroll halaman belakang saat modal kalender terbuka di mobile & tangani klik luar
   $effect(() => {
     if (!open) return;
     const isMobile = window.matchMedia('(max-width: 639px)').matches;
@@ -429,20 +438,19 @@
 
     const onOutside = (e) => {
       if (rootEl && !rootEl.contains(e.target)) {
-        resetSlideState();
-        open = false;
+        closeCalendar(false);
       }
     };
     const onEsc = (e) => {
       if (e.key === 'Escape') {
-        resetSlideState();
-        open = false;
+        closeCalendar(true);
       }
     };
 
     document.addEventListener('pointerdown', onOutside);
     document.addEventListener('keydown', onEsc);
     return () => {
+      resetSlideState();
       if (isMobile) {
         document.body.style.overflow = prevBodyOverflow;
         document.documentElement.style.overflow = prevHtmlOverflow;
@@ -488,10 +496,12 @@
       {/if}
 
       <button
+        bind:this={triggerBtnEl}
         type="button"
         onclick={toggleCalendar}
         aria-label="Buka kalender"
         aria-expanded={open}
+        aria-haspopup="dialog"
         title="Pilih dari kalender"
         class="w-11 h-11 rounded-lg flex items-center justify-center active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D4A8C] transition {open
           ? 'bg-[#0D4A8C] text-white shadow-xs'
@@ -506,15 +516,20 @@
     <div
       role="dialog"
       tabindex="-1"
-      aria-modal="true"
       aria-label="Kalender tanggal lahir"
+      onpointerdown={(e) => {
+        if (e.target === e.currentTarget) {
+          closeCalendar(false);
+        }
+      }}
       ontouchstart={onCalendarTouchStart}
       ontouchmove={(e) => {
         if (e.target === e.currentTarget) e.preventDefault();
         onCalendarTouchMove(e);
       }}
       ontouchend={onCalendarTouchEnd}
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/35 backdrop-blur-[1.5px] overscroll-contain sm:bg-transparent sm:backdrop-blur-none sm:p-0 sm:block sm:inset-auto sm:left-0 sm:top-[calc(100%+8px)]"
+      ontouchcancel={onCalendarTouchEnd}
+      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/35 backdrop-blur-[1.5px] overscroll-contain sm:absolute sm:inset-auto sm:left-0 sm:top-[calc(100%+8px)] sm:block sm:p-0 sm:bg-transparent sm:backdrop-blur-none"
     >
       <div
         class="w-[min(340px,calc(100vw-2rem))] sm:w-[332px] rounded-3xl bg-white border border-slate-200/90 shadow-[0_20px_48px_-12px_rgba(15,23,42,0.2)] px-4 pt-3.5 pb-4 text-[#072448] select-none {step === 'days' ? 'touch-none' : ''}"
@@ -526,10 +541,7 @@
           </span>
           <button
             type="button"
-            onclick={() => {
-              resetSlideState();
-              open = false;
-            }}
+            onclick={() => closeCalendar(true)}
             aria-label="Tutup kalender"
             class="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 active:scale-95 transition"
           >
@@ -590,13 +602,13 @@
         </div>
 
         {#if step === 'years'}
-          <!-- Pilihan Tahun: Netral tanpa highlight sebelum dipilih pasien -->
+          <!-- Pilihan Tahun -->
           <div
             bind:this={yearScrollEl}
             class="grid grid-cols-4 gap-1.5 max-h-[256px] overflow-y-auto overscroll-contain touch-pan-y pr-0.5 pt-1"
           >
             {#each yearOptions as y (y)}
-              {@const isChosenYear = Boolean(chosenIso) && Number(chosenIso.slice(0, 4)) === y}
+              {@const isChosenYear = valid && Number(chosenIso.slice(0, 4)) === y}
               <button
                 type="button"
                 data-scroll-anchor={y === viewYear ? 'true' : undefined}
@@ -610,11 +622,11 @@
             {/each}
           </div>
         {:else if step === 'months'}
-          <!-- Pilihan Bulan: Netral tanpa highlight sebelum dipilih pasien -->
+          <!-- Pilihan Bulan -->
           <div class="grid grid-cols-3 gap-2 pt-1 pb-1">
             {#each BULAN as namaBulan, idx (namaBulan)}
               {@const isChosenMonth =
-                Boolean(chosenIso) &&
+                valid &&
                 Number(chosenIso.slice(0, 4)) === viewYear &&
                 Number(chosenIso.slice(5, 7)) - 1 === idx}
               <button
@@ -647,7 +659,7 @@
             <div
               bind:this={trackEl}
               ontransitionend={handleTrackTransitionEnd}
-              style="transform: translate3d(calc(-33.333333% + {dragX}px), 0, 0); transition: {isAnimating ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none'}; will-change: transform; backface-visibility: hidden;"
+              style="transform: translate3d(calc(-33.333333% + {dragX}px), 0, 0); transition: {isAnimating ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none'}; will-change: {isDragging || isAnimating ? 'transform' : 'auto'}; backface-visibility: hidden;"
               class="flex w-[300%]"
             >
               {#each monthPanels as panel, panelIdx (panel.id)}
@@ -656,7 +668,7 @@
                   class="w-1/3 shrink-0 grid grid-cols-7 gap-y-1 text-center"
                 >
                   {#each panel.cells as cell (cell.key)}
-                    {@const isChosen = Boolean(chosenIso) && cell.inMonth && chosenIso === cell.iso}
+                    {@const isChosen = valid && cell.inMonth && chosenIso === cell.iso}
                     {@const isWeekend = cell.colIndex >= 5}
                     <button
                       type="button"

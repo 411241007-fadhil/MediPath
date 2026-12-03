@@ -9,6 +9,11 @@ const farmasiRoutes = require('./routes/farmasiRoutes');
 
 const app = express();
 
+// Percayai header proxy (ngrok / reverse proxy) agar rate-limiter & IP klien akurat.
+app.set('trust proxy', 1);
+app.set('etag', 'weak');
+app.disable('x-powered-by');
+
 // CORS: izinkan localhost, domain tunnel ngrok, dan origin tambahan dari CORS_ORIGIN (pisahkan dengan koma).
 const originTambahan = (process.env.CORS_ORIGIN || '')
   .split(',')
@@ -29,8 +34,15 @@ app.use(
     },
   })
 );
-app.disable('x-powered-by');
 app.use(express.json({ limit: '100kb' }));
+
+// Pastikan respons API tidak di-cache browser/proxy agar sinkronisasi 3 detik selalu akurat.
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  next();
+});
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'OK', app: 'MediPath API Puskesmas Jatirangga' });
