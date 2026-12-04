@@ -4,7 +4,6 @@
   import { onMount, tick, untrack } from 'svelte';
   import { toast } from './lib/toast.svelte.js';
   import Logo from './components/Logo.svelte';
-  import Navbar from './components/Navbar.svelte';
   import {
     initSmoothScroll,
     destroySmoothScroll,
@@ -45,16 +44,22 @@
     });
   }
 
-  // Mulai unduh chunk rute aktif lebih awal sebelum siklus mount selesai
-  const initialPath =
-    typeof window !== 'undefined' ? normalize(window.location.pathname) : '/login';
-  const initialEntry = routes[initialPath];
-  const initialCanLoad =
-    initialEntry &&
-    (!initialEntry.roles || (auth.user && initialEntry.roles.includes(auth.user.role)));
+  // Preload chunk tujuan akhir lebih awal (termasuk saat membuka root '/')
+  if (typeof window !== 'undefined') {
+    const initialPath = normalize(window.location.pathname);
+    const initialEntry = routes[initialPath];
 
-  if (initialCanLoad) {
-    loadRouteComponent(initialPath, initialEntry.load).catch(() => {});
+    if (!auth.user) {
+      const targetAuthPath = initialPath === '/register' ? '/register' : '/login';
+      loadRouteComponent(targetAuthPath, routes[targetAuthPath].load).catch(() => {});
+    } else if (initialEntry?.roles?.includes(auth.user.role)) {
+      loadRouteComponent(initialPath, initialEntry.load).catch(() => {});
+    } else {
+      const homePath = homeByRole[auth.user.role] || '/login';
+      if (routes[homePath]) {
+        loadRouteComponent(homePath, routes[homePath].load).catch(() => {});
+      }
+    }
   }
 
   const normalizedPath = $derived(normalize(route.pathname));
@@ -94,7 +99,22 @@
     }
   });
 
+  let NavbarComp = $state.raw(null);
   let ToastHostComp = $state.raw(null);
+
+  const showChrome = $derived(
+    Boolean(auth.user) && Boolean(resolved.load) && Boolean(routes[normalizedPath]?.roles)
+  );
+
+  $effect(() => {
+    if (showChrome && !NavbarComp) {
+      import('./components/Navbar.svelte')
+        .then((m) => {
+          NavbarComp = m.default;
+        })
+        .catch(() => {});
+    }
+  });
 
   onMount(() => {
     const scheduleIdle =
@@ -182,16 +202,12 @@
         if (seq === loadSeq) pageError = err;
       });
   });
-
-  const showChrome = $derived(
-    Boolean(auth.user) && Boolean(resolved.load) && Boolean(routes[normalizedPath]?.roles)
-  );
 </script>
 
 <div class="scroll-progress" aria-hidden="true"></div>
 
-{#if showChrome}
-  <Navbar />
+{#if showChrome && NavbarComp}
+  <NavbarComp />
 {/if}
 
 <div class="app-body" data-chrome={showChrome ? 'true' : 'false'}>
@@ -225,6 +241,13 @@
     </div>
   {:else if Page}
     <Page />
+  {:else}
+    <div class="min-h-screen bg-clinical-grid flex items-center justify-center p-4">
+      <div class="flex flex-col items-center gap-3 text-center">
+        <Logo size={38} />
+        <p class="text-xs font-medium text-muted animate-pulse">Memuat MediPath...</p>
+      </div>
+    </div>
   {/if}
 </div>
 

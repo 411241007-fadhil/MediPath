@@ -3,7 +3,7 @@ import { defineConfig } from 'vite';
 
 const proxyConfig = {
   '/api': {
-    target: 'http://localhost:5000',
+    target: 'http://127.0.0.1:5000',
     changeOrigin: true,
   },
 };
@@ -11,7 +11,7 @@ const proxyConfig = {
 export default defineConfig({
   plugins: [svelte()],
   optimizeDeps: {
-    include: ['@lucide/svelte'],
+    include: ['axios', '@lucide/svelte'],
   },
   server: {
     allowedHosts: true,
@@ -38,7 +38,7 @@ export default defineConfig({
         manualChunks(id) {
           const normalizedId = id.replace(/\\/g, '/');
           if (normalizedId.includes('/node_modules/svelte/')) return 'vendor-svelte';
-          if (normalizedId.includes('/node_modules/@lucide/svelte/')) return 'vendor-icons';
+          if (normalizedId.includes('/node_modules/axios/')) return 'vendor-axios';
         },
       },
     },
