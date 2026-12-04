@@ -18,6 +18,7 @@ const SOUND_FILES = {
   call: '/sounds/panggil-pasien.mp3',
   farmasi: '/sounds/obat-siap.mp3',
   warning: '/sounds/toast-warning.mp3',
+  error: '/sounds/toast-error.mp3',
 };
 
 const SOUND_KEYS = Object.keys(SOUND_FILES);
@@ -26,6 +27,7 @@ const preloadedTracks = {
   call: { audio: null, ready: false, failed: false, active: false },
   farmasi: { audio: null, ready: false, failed: false, active: false },
   warning: { audio: null, ready: false, failed: false, active: false },
+  error: { audio: null, ready: false, failed: false, active: false },
 };
 
 function initPreloadedAudio() {
@@ -38,7 +40,7 @@ function initPreloadedAudio() {
     try {
       const audio = new Audio(SOUND_FILES[key]);
       audio.preload = 'auto';
-      audio.volume = key === 'warning' ? 0.82 : 0.92;
+      audio.volume = key === 'warning' || key === 'error' ? 0.82 : 0.92;
 
       const markReady = () => {
         track.ready = true;
@@ -223,6 +225,15 @@ function synthesizeWarningChime() {
   });
 }
 
+// Suara 4: Error / Gagal (cadangan 2-nada turun rendah A4 -> E4)
+function synthesizeErrorChime() {
+  runWithAudioContext((ctx) => {
+    const now = ctx.currentTime + 0.005;
+    playGlassyChime(ctx, { freq: 440.0, start: now, duration: 0.22, peak: 0.22 });
+    playGlassyChime(ctx, { freq: 329.63, start: now + 0.13, duration: 0.38, peak: 0.24 });
+  });
+}
+
 function playNotificationSound(type, options = {}) {
   if (muted || options.silent === true || options.sound === false) return;
 
@@ -234,12 +245,13 @@ function playNotificationSound(type, options = {}) {
   lastPlayedKey = soundKey;
   lastPlayedAt = nowMs;
 
-  const fallbackFn =
-    soundKey === 'farmasi'
-      ? synthesizeFarmasiChime
-      : soundKey === 'call'
-        ? synthesizeCallBell
-        : synthesizeWarningChime;
+  const fallbackMap = {
+    farmasi: synthesizeFarmasiChime,
+    call: synthesizeCallBell,
+    warning: synthesizeWarningChime,
+    error: synthesizeErrorChime,
+  };
+  const fallbackFn = fallbackMap[soundKey] || synthesizeWarningChime;
   const track = preloadedTracks[soundKey];
 
   if (track?.audio && !track.failed) {
@@ -424,7 +436,7 @@ export const toast = {
     return push('success', message, title, { ...options, silent: true });
   },
   error(message, title = 'Gagal', options = {}) {
-    return push('error', message, title, { ...options, silent: true });
+    return push('error', message, title, options);
   },
   info(message, title = 'Informasi', options = {}) {
     return push('info', message, title, { ...options, silent: true });
