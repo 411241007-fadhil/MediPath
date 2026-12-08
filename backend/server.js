@@ -5,6 +5,7 @@ const { seedDefaultActors } = require('./src/controllers/authController');
 const { pastikanTabelLogAkun } = require('./src/config/logAkun');
 const { pastikanObatPerPoli } = require('./src/config/obatPerPoli');
 const { pastikanIndeks } = require('./src/config/indeks');
+const { pastikanTabelOtpReset } = require('./src/config/otpReset');
 
 const PORT = process.env.PORT || 5000;
 
@@ -17,6 +18,7 @@ const startServer = async () => {
     await seedDefaultActors();
     await pastikanObatPerPoli();
     await pastikanTabelLogAkun();
+    await pastikanTabelOtpReset();
     await pastikanIndeks();
 
     const server = app.listen(PORT, () => {

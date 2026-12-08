@@ -9,7 +9,8 @@
     User,
     Lock,
     KeyRound,
-    BadgeCheck,
+    Mail,
+    RefreshCw,
     CheckCircle2,
     X,
     Ticket,
@@ -23,25 +24,54 @@
   import { navigate, link } from '../../lib/router.svelte.js';
   import toast from '../../lib/toast.svelte.js';
 
+  const FORGOT_STORAGE_KEY = 'medipath_forgot_pwd_state';
+  const OTP_TTL_MS = 10 * 60 * 1000;
+
+  function muatStateLupaSandi() {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.sessionStorage.getItem(FORGOT_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.otpExpiresAt || parsed.otpExpiresAt <= Date.now()) {
+        window.sessionStorage.removeItem(FORGOT_STORAGE_KEY);
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  const savedForgot = muatStateLupaSandi();
+
   let identifier = $state('');
   let password = $state('');
   let showPassword = $state(false);
   let errorMsg = $state('');
   let isSubmitting = $state(false);
 
-  // State Modal Lupa Kata Sandi (berlaku untuk Pasien, Admin Loket, Dokter, dan Apoteker)
-  let showForgotModal = $state(false);
-  let forgotStep = $state(1); // 1 = Verifikasi identitas, 2 = Buat kata sandi baru
-  let forgotIdentifier = $state('');
-  let forgotIdentityNumber = $state('');
-  let verifiedAccount = $state(null);
+  // State Modal Lupa Kata Sandi via Kode OTP Email (dipulihkan otomatis jika tab HP reload)
+  let showForgotModal = $state(Boolean(savedForgot?.showForgotModal));
+  let forgotStep = $state(savedForgot?.forgotStep === 2 ? 2 : 1);
+  let forgotIdentifier = $state(savedForgot?.forgotIdentifier || '');
+  let verifiedAccount = $state(savedForgot?.verifiedAccount || null);
+  let maskedEmail = $state(savedForgot?.maskedEmail || '');
+  let otpCode = $state(savedForgot?.otpCode || '');
   let newPassword = $state('');
   let confirmNewPassword = $state('');
   let showNewPassword = $state(false);
   let showConfirmNewPassword = $state(false);
   let forgotError = $state('');
-  let forgotErrorField = $state(''); // 'identifier' | 'identityNumber' | 'both' | ''
+  let forgotErrorField = $state(''); // 'identifier' | 'otp' | 'newPassword' | ''
   let forgotLoading = $state(false);
+  let cooldownUntil = $state(savedForgot?.cooldownUntil || 0);
+  let resendCooldown = $state(
+    savedForgot?.cooldownUntil
+      ? Math.max(0, Math.ceil((savedForgot.cooldownUntil - Date.now()) / 1000))
+      : 0
+  );
+  let otpExpiresAt = $state(savedForgot?.otpExpiresAt || 0);
 
   const ROLE_LABELS = {
     pasien: 'Pasien',
@@ -58,24 +88,68 @@
     return ROLE_LABELS[String(role).toLowerCase()] || role;
   }
 
+  function simpanStateLupaSandi() {
+    if (typeof window === 'undefined') return;
+    try {
+      if (!showForgotModal) {
+        window.sessionStorage.removeItem(FORGOT_STORAGE_KEY);
+        return;
+      }
+      const batasWaktu = otpExpiresAt > Date.now() ? otpExpiresAt : Date.now() + OTP_TTL_MS;
+      window.sessionStorage.setItem(
+        FORGOT_STORAGE_KEY,
+        JSON.stringify({
+          showForgotModal: true,
+          forgotStep,
+          forgotIdentifier,
+          verifiedAccount,
+          maskedEmail,
+          otpCode,
+          cooldownUntil,
+          otpExpiresAt: batasWaktu,
+        })
+      );
+    } catch {
+      // Abaikan jika browser membatasi akses storage
+    }
+  }
+
+  function hapusStateLupaSandi() {
+    if (typeof window === 'undefined') return;
+    try {
+      window.sessionStorage.removeItem(FORGOT_STORAGE_KEY);
+    } catch {
+      // Abaikan
+    }
+  }
+
+  $effect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      const sisa = cooldownUntil > 0 ? Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000)) : 0;
+      resendCooldown = sisa;
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
   function openForgotModal() {
     const typed = identifier.trim();
     forgotStep = 1;
-    if (/^\d{16}$/.test(typed)) {
-      forgotIdentifier = '';
-      forgotIdentityNumber = typed;
-    } else {
-      forgotIdentifier = typed;
-      forgotIdentityNumber = '';
-    }
+    forgotIdentifier = /^\d{16}$/.test(typed) ? '' : typed;
     verifiedAccount = null;
+    maskedEmail = '';
+    otpCode = '';
     newPassword = '';
     confirmNewPassword = '';
     showNewPassword = false;
     showConfirmNewPassword = false;
     forgotError = '';
     forgotErrorField = '';
+    cooldownUntil = 0;
+    resendCooldown = 0;
+    otpExpiresAt = Date.now() + OTP_TTL_MS;
     showForgotModal = true;
+    simpanStateLupaSandi();
   }
 
   function closeForgotModal() {
@@ -83,6 +157,7 @@
     showForgotModal = false;
     forgotError = '';
     forgotErrorField = '';
+    hapusStateLupaSandi();
   }
 
   function handleWindowKeydown(e) {
@@ -104,6 +179,7 @@
     try {
       const res = await api.post('/auth/login', { identifier, password });
       const { token, user } = res.data;
+      hapusStateLupaSandi();
       loginUser(token, user);
       navigate(homeByRole[user.role] || '/');
     } catch (err) {
@@ -113,26 +189,13 @@
     }
   }
 
-  async function handleVerifyIdentity(e) {
-    e.preventDefault();
+  async function requestEmailOtp(isResend = false) {
     forgotError = '';
     forgotErrorField = '';
 
-    if (!forgotIdentifier.trim() && !forgotIdentityNumber.trim()) {
-      forgotError = 'Email/Username dan NIK atau NIP wajib diisi.';
-      forgotErrorField = 'both';
-      toast.error(forgotError);
-      return;
-    }
     if (!forgotIdentifier.trim()) {
       forgotError = 'Email atau Username wajib diisi.';
       forgotErrorField = 'identifier';
-      toast.error(forgotError);
-      return;
-    }
-    if (!forgotIdentityNumber.trim()) {
-      forgotError = 'NIK (Pasien) atau NIP (Petugas) wajib diisi.';
-      forgotErrorField = 'identityNumber';
       toast.error(forgotError);
       return;
     }
@@ -141,35 +204,60 @@
     try {
       const res = await api.post('/auth/lupa-password/verifikasi', {
         identifier: forgotIdentifier.trim(),
-        identityNumber: forgotIdentityNumber.trim(),
       });
 
       verifiedAccount = res.data.user;
+      maskedEmail = res.data.maskedEmail || '';
+      otpCode = '';
       forgotStep = 2;
+      cooldownUntil = Date.now() + 60 * 1000;
+      resendCooldown = 60;
+      otpExpiresAt = Date.now() + OTP_TTL_MS;
+      simpanStateLupaSandi();
+
+      if (isResend) {
+        toast.success(`Kode OTP baru telah dikirim ke ${maskedEmail}.`);
+      }
     } catch (err) {
       const msg =
         err.response?.data?.message ||
-        'Data akun tidak cocok. Periksa kembali input Anda.';
+        'Gagal mengirim kode verifikasi. Periksa kembali Email atau Username Anda.';
       forgotError = msg;
-      forgotErrorField = err.response?.data?.field || 'both';
+      forgotErrorField = 'identifier';
       toast.error(msg);
     } finally {
       forgotLoading = false;
     }
   }
 
+  async function handleSendOtpSubmit(e) {
+    e.preventDefault();
+    await requestEmailOtp(false);
+  }
+
   async function handleResetPassword(e) {
     e.preventDefault();
     forgotError = '';
+    forgotErrorField = '';
+
+    const cleanOtp = otpCode.replace(/\D/g, '');
+    if (cleanOtp.length !== 6) {
+      forgotError = 'Masukkan 6 digit kode OTP yang dikirim ke email Anda.';
+      forgotErrorField = 'otp';
+      toast.error(forgotError);
+      return;
+    }
 
     if (newPassword.length < 6) {
       forgotError = 'Kata sandi baru minimal 6 karakter.';
+      forgotErrorField = 'newPassword';
       toast.error(forgotError);
       return;
     }
 
     if (newPassword !== confirmNewPassword) {
       forgotError = 'Konfirmasi kata sandi baru tidak cocok.';
+      forgotErrorField = 'newPassword';
       toast.error(forgotError);
       return;
     }
@@ -178,7 +266,7 @@
     try {
       const res = await api.post('/auth/lupa-password/reset', {
         identifier: forgotIdentifier.trim(),
-        identityNumber: forgotIdentityNumber.trim(),
+        otp: cleanOtp,
         newPassword,
       });
 
@@ -186,12 +274,14 @@
       password = '';
       errorMsg = '';
       showForgotModal = false;
+      hapusStateLupaSandi();
       toast.success(
         res.data?.message || 'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.'
       );
     } catch (err) {
       const msg = err.response?.data?.message || 'Gagal memperbarui kata sandi.';
       forgotError = msg;
+      forgotErrorField = err.response?.data?.field || '';
       toast.error(msg);
     } finally {
       forgotLoading = false;
@@ -447,7 +537,7 @@
   </section>
 </div>
 
-<!-- Modal Lupa Kata Sandi (Berlaku untuk Pasien, Admin Loket, Dokter, dan Apoteker) -->
+<!-- Modal Lupa Kata Sandi via Kode OTP Email -->
 {#if showForgotModal}
   <div
     role="dialog"
@@ -462,19 +552,19 @@
       class="fixed inset-0 w-full h-full cursor-default"
     ></button>
 
-    <div class="relative z-10 w-full max-w-[25rem] rounded-[26px] bg-white ring-1 ring-ink/[0.08] shadow-dock p-5 sm:p-7">
+    <div class="relative z-10 w-full max-w-[25.5rem] rounded-[26px] bg-white ring-1 ring-ink/[0.08] shadow-dock p-5 sm:p-7">
       <div class="flex items-start justify-between gap-3 mb-4">
         <div>
           <span class="inline-flex items-center gap-1.5 rounded-full bg-tealMed-light text-tealMed text-[11px] font-bold uppercase tracking-[0.14em] px-3 py-1">
             <KeyRound class="w-3.5 h-3.5" /> Pemulihan akun
           </span>
           <h2 id="forgot-modal-title" class="font-heading text-xl sm:text-2xl font-extrabold text-ink tracking-[-0.02em] mt-2">
-            {forgotStep === 1 ? 'Reset Kata Sandi' : 'Buat Kata Sandi Baru'}
+            {forgotStep === 1 ? 'Reset Kata Sandi' : 'Verifikasi & Sandi Baru'}
           </h2>
           <p class="text-xs sm:text-sm text-muted mt-1 leading-relaxed">
             {forgotStep === 1
-              ? 'Verifikasi identitas menggunakan Email/Username serta NIK (Pasien) atau NIP (Petugas).'
-              : 'Identitas terverifikasi. Masukkan kata sandi baru untuk akun Anda.'}
+              ? 'Masukkan Email atau Username terdaftar. Kami akan mengirimkan 6 digit kode OTP ke email Anda.'
+              : 'Masukkan 6 digit kode OTP dari email lalu buat kata sandi baru.'}
           </p>
         </div>
 
@@ -500,14 +590,14 @@
       {/if}
 
       {#if forgotStep === 1}
-        <form onsubmit={handleVerifyIdentity} autocomplete="off" class="space-y-3.5" novalidate>
-          <div>
+        <form onsubmit={handleSendOtpSubmit} autocomplete="off" class="space-y-3.5" novalidate>
+         <div>
             <label for="forgot-identifier" class="block text-sm font-bold text-ink mb-1.5">
               Email atau Username
             </label>
             <div class="relative group">
-              <User
-                class="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] transition-colors pointer-events-none {forgotErrorField === 'identifier' || forgotErrorField === 'both'
+              <Mail
+                class="absolute left-3.5 sm:left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] transition-colors pointer-events-none {forgotErrorField === 'identifier'
                   ? 'text-rose-500'
                   : 'text-slate-400 group-focus-within:text-tealMed'}"
               />
@@ -517,41 +607,11 @@
                 autocomplete="off"
                 bind:value={forgotIdentifier}
                 oninput={() => {
-                  if (forgotErrorField === 'identifier' || forgotErrorField === 'both') {
-                    forgotErrorField = '';
-                  }
+                  if (forgotErrorField === 'identifier') forgotErrorField = '';
+                  simpanStateLupaSandi();
                 }}
-                placeholder="Contoh: ahmad.fauzi atau email"
-                class="w-full min-h-[46px] pl-12 pr-4 rounded-2xl border bg-white text-sm sm:text-base text-ink placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-[border-color,box-shadow] {forgotErrorField === 'identifier' || forgotErrorField === 'both'
-                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
-                  : 'border-slate-300 hover:border-slate-400 focus:ring-tealMed/15 focus:border-tealMed'}"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label for="forgot-identity-number" class="block text-sm font-bold text-ink mb-1.5">
-              NIK (Pasien) atau NIP (Petugas)
-            </label>
-            <div class="relative group">
-              <BadgeCheck
-                class="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] transition-colors pointer-events-none {forgotErrorField === 'identityNumber' || forgotErrorField === 'both'
-                  ? 'text-rose-500'
-                  : 'text-slate-400 group-focus-within:text-tealMed'}"
-              />
-              <input
-                id="forgot-identity-number"
-                type="text"
-                inputmode="numeric"
-                autocomplete="off"
-                bind:value={forgotIdentityNumber}
-                oninput={() => {
-                  if (forgotErrorField === 'identityNumber' || forgotErrorField === 'both') {
-                    forgotErrorField = '';
-                  }
-                }}
-                placeholder="Masukkan 16 digit NIK atau NIP"
-                class="w-full min-h-[46px] pl-12 pr-4 rounded-2xl border bg-white text-sm sm:text-base text-ink placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-[border-color,box-shadow] {forgotErrorField === 'identityNumber' || forgotErrorField === 'both'
+                placeholder="Username atau email terdaftar"
+                class="w-full min-h-[46px] pl-11 pr-3.5 sm:pl-12 sm:pr-4 rounded-2xl border bg-white text-sm sm:text-base text-ink placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-[border-color,box-shadow] {forgotErrorField === 'identifier'
                   ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
                   : 'border-slate-300 hover:border-slate-400 focus:ring-tealMed/15 focus:border-tealMed'}"
               />
@@ -572,7 +632,7 @@
               disabled={forgotLoading}
               class="flex-1 min-h-[46px] rounded-2xl bg-tealMed text-white text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 hover:bg-tealMed-hover transition-colors cursor-pointer"
             >
-              <span>{forgotLoading ? 'Memverifikasi...' : 'Verifikasi Akun'}</span>
+              <span>{forgotLoading ? 'Mengirim kode...' : 'Kirim Kode OTP'}</span>
               {#if !forgotLoading}
                 <ArrowRight class="w-4 h-4" />
               {/if}
@@ -582,16 +642,55 @@
       {:else}
         <form onsubmit={handleResetPassword} autocomplete="off" class="space-y-3.5" novalidate>
           {#if verifiedAccount}
-            <div class="p-3 rounded-2xl bg-tealMed-light/70 border border-tealMed/20 flex items-center gap-3">
-              <CheckCircle2 class="w-5 h-5 text-tealMed shrink-0" />
+            <div class="p-3 rounded-2xl bg-tealMed-light/70 border border-tealMed/20 flex items-start gap-3">
+              <CheckCircle2 class="w-5 h-5 text-tealMed shrink-0 mt-0.5" />
               <div class="min-w-0">
-                <p class="text-sm font-bold text-ink truncate">{verifiedAccount.nama}</p>
-                <p class="text-xs font-semibold text-tealMed">
-                  Peran: {formatRoleLabel(verifiedAccount.role)}
+                <p class="text-sm font-bold text-ink truncate">
+                  {verifiedAccount.nama} ({formatRoleLabel(verifiedAccount.role)})
+                </p>
+                <p class="text-xs text-muted mt-0.5 break-all">
+                  Kode OTP dikirim ke <strong class="text-tealMed">{maskedEmail}</strong>
                 </p>
               </div>
             </div>
           {/if}
+
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <label for="forgot-otp" class="block text-sm font-bold text-ink">
+                Kode OTP (6 digit)
+              </label>
+              <button
+                type="button"
+                onclick={() => requestEmailOtp(true)}
+                disabled={forgotLoading || resendCooldown > 0}
+                class="inline-flex items-center gap-1 text-xs font-bold text-tealMed hover:text-tealMed-hover disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <RefreshCw class="w-3.5 h-3.5" />
+                <span>
+                  {resendCooldown > 0 ? `Kirim ulang (${resendCooldown}d)` : 'Kirim ulang kode'}
+                </span>
+              </button>
+            </div>
+            <input
+              id="forgot-otp"
+              type="text"
+              name="otp"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="one-time-code"
+              bind:value={otpCode}
+              oninput={() => {
+                otpCode = otpCode.replace(/\D/g, '').slice(0, 6);
+                if (forgotErrorField === 'otp') forgotErrorField = '';
+                simpanStateLupaSandi();
+              }}
+              placeholder="000000"
+              class="w-full min-h-[48px] px-4 rounded-2xl border bg-white text-center font-mono text-xl font-extrabold tracking-[0.35em] text-ink placeholder:text-slate-300 focus:outline-none focus:ring-4 transition-[border-color,box-shadow] {forgotErrorField === 'otp'
+                ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                : 'border-slate-300 hover:border-slate-400 focus:ring-tealMed/15 focus:border-tealMed'}"
+            />
+          </div>
 
           <div>
             <label for="forgot-new-password" class="block text-sm font-bold text-ink mb-1.5">
@@ -662,6 +761,7 @@
                 forgotStep = 1;
                 forgotError = '';
                 forgotErrorField = '';
+                simpanStateLupaSandi();
               }}
               disabled={forgotLoading}
               class="min-h-[46px] px-3.5 rounded-2xl border border-slate-300 text-sm font-bold text-ink hover:bg-slate-50 inline-flex items-center gap-1.5 transition-colors cursor-pointer"

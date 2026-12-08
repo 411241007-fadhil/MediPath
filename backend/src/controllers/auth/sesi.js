@@ -1,4 +1,5 @@
-// Registrasi pasien dan login.
+// Registrasi pasien, login, dan pemulihan kata sandi via OTP email.
+const crypto = require('crypto');
 const {
   bcrypt,
   jwt,
@@ -9,6 +10,7 @@ const {
   isTanggalLahirValid,
   isNoHpValid,
 } = require('./shared');
+const { kirimOtpResetPassword } = require('../../utils/mailer');
 
 // Pembatas percobaan login (di memori): maks. 10 kegagalan per 10 menit per akun+IP.
 const LOGIN_MAX_GAGAL = 10;
@@ -67,6 +69,17 @@ function getAlamatError(rawAlamat) {
     return 'Alamat domisili belum lengkap. Sertakan minimal nama jalan/lingkungan dan kelurahan atau kecamatan.';
   }
   return '';
+}
+
+function hashKodeOtp(otp) {
+  return crypto.createHash('sha256').update(String(otp)).digest('hex');
+}
+
+function samarkanEmail(email) {
+  const [lokal = '', domain = ''] = String(email || '').split('@');
+  if (!domain) return email;
+  if (lokal.length <= 2) return `${lokal[0] || '*'}***@${domain}`;
+  return `${lokal.slice(0, 2)}***${lokal.slice(-1)}@${domain}`;
 }
 
 // Registrasi Akun Pasien Mandiri (Status awal is_verified = 0 untuk diverifikasi Admin Loket)
@@ -185,7 +198,6 @@ exports.register = async (req, res) => {
   } catch (err) {
     await conn.rollback().catch(() => {});
     if (err.code === 'ER_DUP_ENTRY') {
-      // Dua pendaftaran serentak dengan NIK/username/email yang sama: ditahan oleh indeks unik database.
       const field = /nik/i.test(err.message) ? 'nik' : /email/i.test(err.message) ? 'email' : 'username';
       return res.status(400).json({ field, message: 'Data sudah terdaftar pada sistem. Periksa NIK, username, dan email Anda.' });
     }
@@ -279,118 +291,103 @@ exports.login = async (req, res) => {
   }
 };
 
-// Cek kecocokan Email/Username vs NIK/NIP secara terpisah agar pesan galat spesifik ke kolom yang salah
-async function cekKecocokanAkunReset(cleanIdentifier, cleanIdentityNumber) {
-  const baseSelect = `
-    SELECT u.id_pengguna, u.username, u.email, u.nama_lengkap, u.role, p.nik, pt.nip
-    FROM pengguna u
-    LEFT JOIN pasien p ON p.id_pengguna = u.id_pengguna
-    LEFT JOIN petugas_puskesmas pt ON pt.id_pengguna = u.id_pengguna`;
-
-  const [[byIdentifier], [byIdentity]] = await Promise.all([
-    db.query(
-      `${baseSelect}
-       WHERE LOWER(TRIM(u.email)) = ? OR LOWER(TRIM(u.username)) = ?
-       LIMIT 1`,
-      [cleanIdentifier, cleanIdentifier]
-    ),
-    db.query(
-      `${baseSelect}
-       WHERE (p.nik IS NOT NULL AND TRIM(p.nik) != '' AND TRIM(p.nik) = ?)
-          OR (pt.nip IS NOT NULL AND TRIM(pt.nip) != '' AND TRIM(pt.nip) = ?)
-       LIMIT 1`,
-      [cleanIdentityNumber, cleanIdentityNumber]
-    ),
-  ]);
-
-  const akunById = byIdentifier[0] || null;
-  const akunByIdentity = byIdentity[0] || null;
-
-  // 1. Email/Username dan NIK/NIP cocok pada satu akun yang sama
-  if (akunById && akunByIdentity && akunById.id_pengguna === akunByIdentity.id_pengguna) {
-    return { account: akunById, error: null, field: null };
-  }
-
-  // 2. Email/Username benar, tetapi NIK/NIP tidak cocok
-  if (akunById && !akunByIdentity) {
-    const labelIdentitas = akunById.role === 'pasien' ? 'NIK' : 'NIP';
-    return {
-      account: null,
-      field: 'identityNumber',
-      error: `${labelIdentitas} tidak sesuai dengan Email/Username yang Anda masukkan. Periksa kembali ${labelIdentitas} Anda.`,
-    };
-  }
-
-  // 3. NIK/NIP benar, tetapi Email/Username tidak cocok
-  if (!akunById && akunByIdentity) {
-    const labelIdentitas = akunByIdentity.role === 'pasien' ? 'NIK' : 'NIP';
-    return {
-      account: null,
-      field: 'identifier',
-      error: `Email atau Username tidak sesuai dengan ${labelIdentitas} yang Anda masukkan. Periksa kembali Email atau Username Anda.`,
-    };
-  }
-
-  // 4. Keduanya terdaftar, tetapi milik dua akun yang berbeda
-  if (akunById && akunByIdentity && akunById.id_pengguna !== akunByIdentity.id_pengguna) {
-    return {
-      account: null,
-      field: 'both',
-      error: 'Email/Username dan NIK/NIP yang Anda masukkan terdaftar pada dua akun yang berbeda.',
-    };
-  }
-
-  // 5. Keduanya tidak ditemukan
-  return {
-    account: null,
-    field: 'both',
-    error: 'Email/Username dan NIK atau NIP tidak ditemukan pada sistem. Periksa kembali data Anda.',
-  };
-}
-
-// Langkah 1 Lupa Kata Sandi: Verifikasi kecocokan Email/Username dengan NIK (Pasien) atau NIP (Petugas)
+// Langkah 1 Lupa Kata Sandi: Cari akun via Email/Username lalu kirim kode OTP 6 digit ke email terdaftar
 exports.verifyForgotPassword = async (req, res) => {
   try {
     const cleanId = String(req.body.identifier || '').trim().toLowerCase();
-    const cleanIdentity = String(req.body.identityNumber || '').trim();
 
-    if (!cleanId && !cleanIdentity) {
-      return res.status(400).json({
-        field: 'both',
-        message: 'Email/Username dan NIK atau NIP wajib diisi.',
-      });
-    }
     if (!cleanId) {
       return res.status(400).json({
-        field: 'identifier',
         message: 'Email atau Username wajib diisi.',
       });
     }
-    if (!cleanIdentity) {
-      return res.status(400).json({
-        field: 'identityNumber',
-        message: 'NIK (Pasien) atau NIP (Petugas) wajib diisi.',
-      });
-    }
 
-    const kunci = kunciLogin(req, `reset:${cleanId}`);
+    const kunci = kunciLogin(req, `otp-req:${cleanId}`);
     if (sudahTerkunci(kunci)) {
       return res.status(429).json({
-        message: 'Terlalu banyak percobaan reset kata sandi. Silakan coba lagi dalam beberapa menit.',
+        message: 'Terlalu banyak permintaan kode OTP. Silakan coba lagi dalam beberapa menit.',
       });
     }
 
-    const { account, error, field } = await cekKecocokanAkunReset(cleanId, cleanIdentity);
-    if (!account) {
+    const [rows] = await db.query(
+      `SELECT id_pengguna, username, email, nama_lengkap, role
+       FROM pengguna
+       WHERE LOWER(TRIM(email)) = ? OR LOWER(TRIM(username)) = ?
+       LIMIT 1`,
+      [cleanId, cleanId]
+    );
+
+    if (rows.length === 0) {
       catatGagal(kunci);
       return res.status(404).json({
-        field,
-        message: error,
+        message: 'Email atau Username tidak ditemukan pada sistem. Periksa kembali data Anda.',
+      });
+    }
+
+    const account = rows[0];
+    const cleanEmail = String(account.email || '').trim();
+    if (!cleanEmail || !EMAIL_RE.test(cleanEmail)) {
+      return res.status(400).json({
+        message:
+          'Akun ini belum memiliki alamat email aktif yang valid. Silakan hubungi Admin Loket untuk memperbarui email akun.',
+      });
+    }
+
+    // Jeda minimal 45 detik sebelum boleh mengirim kode OTP ulang untuk akun yang sama
+    const [recentOtp] = await db.query(
+      `SELECT id_otp
+       FROM otp_reset_password
+       WHERE id_pengguna = ?
+         AND sudah_dipakai = 0
+         AND dibuat_pada > DATE_SUB(NOW(), INTERVAL 45 SECOND)
+       LIMIT 1`,
+      [account.id_pengguna]
+    );
+
+    if (recentOtp.length > 0) {
+      return res.status(429).json({
+        message: 'Kode verifikasi baru saja dikirim. Tunggu 45 detik sebelum meminta kode ulang.',
+      });
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const kodeHash = hashKodeOtp(otp);
+
+    // Nonaktifkan OTP lama yang belum terpakai
+    await db.query(
+      'UPDATE otp_reset_password SET sudah_dipakai = 1 WHERE id_pengguna = ? AND sudah_dipakai = 0',
+      [account.id_pengguna]
+    );
+
+    const [insertRes] = await db.query(
+      `INSERT INTO otp_reset_password (id_pengguna, kode_hash, kadaluarsa_pada)
+       VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))`,
+      [account.id_pengguna, kodeHash]
+    );
+
+    try {
+      await kirimOtpResetPassword({
+        toEmail: cleanEmail,
+        nama: account.nama_lengkap,
+        role: account.role,
+        otp,
+      });
+    } catch (mailErr) {
+      await db
+        .query('UPDATE otp_reset_password SET sudah_dipakai = 1 WHERE id_otp = ?', [
+          insertRes.insertId,
+        ])
+        .catch(() => {});
+      console.error('Error kirim email OTP Brevo:', mailErr);
+      return res.status(502).json({
+        message:
+          'Gagal mengirim kode OTP ke email. Pastikan konfigurasi email server (Brevo API) sudah aktif.',
       });
     }
 
     return res.json({
       verified: true,
+      maskedEmail: samarkanEmail(cleanEmail),
       user: {
         nama: account.nama_lengkap,
         nama_lengkap: account.nama_lengkap,
@@ -400,69 +397,132 @@ exports.verifyForgotPassword = async (req, res) => {
   } catch (err) {
     console.error('Error verifikasi lupa password:', err);
     return res.status(500).json({
-      message: 'Terjadi kesalahan pada server saat memverifikasi akun.',
+      message: 'Terjadi kesalahan pada server saat mengirim kode verifikasi.',
     });
   }
 };
 
-// Langkah 2 Lupa Kata Sandi: Simpan kata sandi baru setelah verifikasi identitas berhasil
+// Langkah 2 Lupa Kata Sandi: Verifikasi kode OTP 6 digit dari email lalu simpan kata sandi baru
 exports.resetForgotPassword = async (req, res) => {
   try {
     const cleanId = String(req.body.identifier || '').trim().toLowerCase();
-    const cleanIdentity = String(req.body.identityNumber || '').trim();
+    const cleanOtp = String(req.body.otp || '').trim();
     const newPassword = req.body.newPassword;
 
-    if (!cleanId || !cleanIdentity || typeof newPassword !== 'string' || !newPassword) {
+    if (!cleanId) {
+      return res.status(400).json({ message: 'Data akun tidak ditemukan. Silakan ulangi proses.' });
+    }
+
+    if (!/^\d{6}$/.test(cleanOtp)) {
       return res.status(400).json({
-        message: 'Data reset kata sandi belum lengkap.',
+        field: 'otp',
+        message: 'Kode verifikasi OTP harus terdiri dari 6 digit angka.',
       });
     }
 
-    if (newPassword.length < 6) {
+    if (typeof newPassword !== 'string' || newPassword.length < 6) {
       return res.status(400).json({
+        field: 'newPassword',
         message: 'Kata sandi baru minimal terdiri dari 6 karakter.',
       });
     }
 
     if (newPassword.length > 72) {
       return res.status(400).json({
+        field: 'newPassword',
         message: 'Kata sandi maksimal 72 karakter.',
       });
     }
 
-    const kunci = kunciLogin(req, `reset:${cleanId}`);
-    if (sudahTerkunci(kunci)) {
-      return res.status(429).json({
-        message: 'Terlalu banyak percobaan reset kata sandi. Silakan coba lagi dalam beberapa menit.',
+    const [users] = await db.query(
+      `SELECT id_pengguna, username, email, nama_lengkap
+       FROM pengguna
+       WHERE LOWER(TRIM(email)) = ? OR LOWER(TRIM(username)) = ?
+       LIMIT 1`,
+      [cleanId, cleanId]
+    );
+
+    if (users.length === 0) {
+      return res.status(404).json({
+        message: 'Akun tidak ditemukan. Silakan ulangi proses pemulihan.',
       });
     }
 
-    const { account, error, field } = await cekKecocokanAkunReset(cleanId, cleanIdentity);
-    if (!account) {
-      catatGagal(kunci);
-      return res.status(404).json({
-        field,
-        message: error || 'Verifikasi identitas gagal. Silakan ulangi proses dari awal.',
+    const account = users[0];
+
+    const [otpRows] = await db.query(
+      `SELECT id_otp, kode_hash, percobaan
+       FROM otp_reset_password
+       WHERE id_pengguna = ?
+         AND sudah_dipakai = 0
+         AND kadaluarsa_pada > NOW()
+       ORDER BY id_otp DESC
+       LIMIT 1`,
+      [account.id_pengguna]
+    );
+
+    if (otpRows.length === 0) {
+      return res.status(400).json({
+        field: 'otp',
+        message: 'Kode OTP sudah kedaluwarsa atau tidak berlaku. Klik "Kirim ulang kode" untuk mendapatkan kode baru.',
+      });
+    }
+
+    const otpRecord = otpRows[0];
+    const inputHash = hashKodeOtp(cleanOtp);
+
+    if (inputHash !== otpRecord.kode_hash) {
+      const percobaanBaru = otpRecord.percobaan + 1;
+      if (percobaanBaru >= 5) {
+        await db.query(
+          'UPDATE otp_reset_password SET percobaan = ?, sudah_dipakai = 1 WHERE id_otp = ?',
+          [percobaanBaru, otpRecord.id_otp]
+        );
+        return res.status(400).json({
+          field: 'otp',
+          message: 'Kode OTP salah terlalu banyak kali dan dinonaktifkan. Silakan kirim ulang kode baru.',
+        });
+      }
+
+      await db.query('UPDATE otp_reset_password SET percobaan = ? WHERE id_otp = ?', [
+        percobaanBaru,
+        otpRecord.id_otp,
+      ]);
+      return res.status(400).json({
+        field: 'otp',
+        message: 'Kode OTP tidak sesuai. Periksa kembali kotak masuk atau folder Spam email Anda.',
       });
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    await db.query('UPDATE pengguna SET password = ? WHERE id_pengguna = ?', [
-      hashedPassword,
-      account.id_pengguna,
-    ]);
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.query('UPDATE pengguna SET password = ? WHERE id_pengguna = ?', [
+        hashedPassword,
+        account.id_pengguna,
+      ]);
+      await conn.query('UPDATE otp_reset_password SET sudah_dipakai = 1 WHERE id_pengguna = ?', [
+        account.id_pengguna,
+      ]);
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback().catch(() => {});
+      throw txErr;
+    } finally {
+      conn.release();
+    }
 
-    percobaanLogin.delete(kunci);
+    percobaanLogin.delete(kunciLogin(req, `otp-req:${cleanId}`));
     percobaanLogin.delete(kunciLogin(req, account.username));
     if (account.email) percobaanLogin.delete(kunciLogin(req, account.email));
-    if (account.nik) percobaanLogin.delete(kunciLogin(req, account.nik));
 
     return res.json({
       success: true,
       message: `Kata sandi untuk ${account.nama_lengkap} berhasil diperbarui. Silakan masuk dengan kata sandi baru.`,
     });
   } catch (err) {
-    console.error('Error reset password:', err);
+    console.error('Error reset password via OTP:', err);
     return res.status(500).json({
       message: 'Gagal memperbarui kata sandi pada server.',
     });
