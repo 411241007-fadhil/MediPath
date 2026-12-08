@@ -278,3 +278,193 @@ exports.login = async (req, res) => {
     return res.status(500).json({ message: 'Gagal memproses login pada server.' });
   }
 };
+
+// Cek kecocokan Email/Username vs NIK/NIP secara terpisah agar pesan galat spesifik ke kolom yang salah
+async function cekKecocokanAkunReset(cleanIdentifier, cleanIdentityNumber) {
+  const baseSelect = `
+    SELECT u.id_pengguna, u.username, u.email, u.nama_lengkap, u.role, p.nik, pt.nip
+    FROM pengguna u
+    LEFT JOIN pasien p ON p.id_pengguna = u.id_pengguna
+    LEFT JOIN petugas_puskesmas pt ON pt.id_pengguna = u.id_pengguna`;
+
+  const [[byIdentifier], [byIdentity]] = await Promise.all([
+    db.query(
+      `${baseSelect}
+       WHERE LOWER(TRIM(u.email)) = ? OR LOWER(TRIM(u.username)) = ?
+       LIMIT 1`,
+      [cleanIdentifier, cleanIdentifier]
+    ),
+    db.query(
+      `${baseSelect}
+       WHERE (p.nik IS NOT NULL AND TRIM(p.nik) != '' AND TRIM(p.nik) = ?)
+          OR (pt.nip IS NOT NULL AND TRIM(pt.nip) != '' AND TRIM(pt.nip) = ?)
+       LIMIT 1`,
+      [cleanIdentityNumber, cleanIdentityNumber]
+    ),
+  ]);
+
+  const akunById = byIdentifier[0] || null;
+  const akunByIdentity = byIdentity[0] || null;
+
+  // 1. Email/Username dan NIK/NIP cocok pada satu akun yang sama
+  if (akunById && akunByIdentity && akunById.id_pengguna === akunByIdentity.id_pengguna) {
+    return { account: akunById, error: null, field: null };
+  }
+
+  // 2. Email/Username benar, tetapi NIK/NIP tidak cocok
+  if (akunById && !akunByIdentity) {
+    const labelIdentitas = akunById.role === 'pasien' ? 'NIK' : 'NIP';
+    return {
+      account: null,
+      field: 'identityNumber',
+      error: `${labelIdentitas} tidak sesuai dengan Email/Username yang Anda masukkan. Periksa kembali ${labelIdentitas} Anda.`,
+    };
+  }
+
+  // 3. NIK/NIP benar, tetapi Email/Username tidak cocok
+  if (!akunById && akunByIdentity) {
+    const labelIdentitas = akunByIdentity.role === 'pasien' ? 'NIK' : 'NIP';
+    return {
+      account: null,
+      field: 'identifier',
+      error: `Email atau Username tidak sesuai dengan ${labelIdentitas} yang Anda masukkan. Periksa kembali Email atau Username Anda.`,
+    };
+  }
+
+  // 4. Keduanya terdaftar, tetapi milik dua akun yang berbeda
+  if (akunById && akunByIdentity && akunById.id_pengguna !== akunByIdentity.id_pengguna) {
+    return {
+      account: null,
+      field: 'both',
+      error: 'Email/Username dan NIK/NIP yang Anda masukkan terdaftar pada dua akun yang berbeda.',
+    };
+  }
+
+  // 5. Keduanya tidak ditemukan
+  return {
+    account: null,
+    field: 'both',
+    error: 'Email/Username dan NIK atau NIP tidak ditemukan pada sistem. Periksa kembali data Anda.',
+  };
+}
+
+// Langkah 1 Lupa Kata Sandi: Verifikasi kecocokan Email/Username dengan NIK (Pasien) atau NIP (Petugas)
+exports.verifyForgotPassword = async (req, res) => {
+  try {
+    const cleanId = String(req.body.identifier || '').trim().toLowerCase();
+    const cleanIdentity = String(req.body.identityNumber || '').trim();
+
+    if (!cleanId && !cleanIdentity) {
+      return res.status(400).json({
+        field: 'both',
+        message: 'Email/Username dan NIK atau NIP wajib diisi.',
+      });
+    }
+    if (!cleanId) {
+      return res.status(400).json({
+        field: 'identifier',
+        message: 'Email atau Username wajib diisi.',
+      });
+    }
+    if (!cleanIdentity) {
+      return res.status(400).json({
+        field: 'identityNumber',
+        message: 'NIK (Pasien) atau NIP (Petugas) wajib diisi.',
+      });
+    }
+
+    const kunci = kunciLogin(req, `reset:${cleanId}`);
+    if (sudahTerkunci(kunci)) {
+      return res.status(429).json({
+        message: 'Terlalu banyak percobaan reset kata sandi. Silakan coba lagi dalam beberapa menit.',
+      });
+    }
+
+    const { account, error, field } = await cekKecocokanAkunReset(cleanId, cleanIdentity);
+    if (!account) {
+      catatGagal(kunci);
+      return res.status(404).json({
+        field,
+        message: error,
+      });
+    }
+
+    return res.json({
+      verified: true,
+      user: {
+        nama: account.nama_lengkap,
+        nama_lengkap: account.nama_lengkap,
+        role: account.role,
+      },
+    });
+  } catch (err) {
+    console.error('Error verifikasi lupa password:', err);
+    return res.status(500).json({
+      message: 'Terjadi kesalahan pada server saat memverifikasi akun.',
+    });
+  }
+};
+
+// Langkah 2 Lupa Kata Sandi: Simpan kata sandi baru setelah verifikasi identitas berhasil
+exports.resetForgotPassword = async (req, res) => {
+  try {
+    const cleanId = String(req.body.identifier || '').trim().toLowerCase();
+    const cleanIdentity = String(req.body.identityNumber || '').trim();
+    const newPassword = req.body.newPassword;
+
+    if (!cleanId || !cleanIdentity || typeof newPassword !== 'string' || !newPassword) {
+      return res.status(400).json({
+        message: 'Data reset kata sandi belum lengkap.',
+      });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        message: 'Kata sandi baru minimal terdiri dari 6 karakter.',
+      });
+    }
+
+    if (newPassword.length > 72) {
+      return res.status(400).json({
+        message: 'Kata sandi maksimal 72 karakter.',
+      });
+    }
+
+    const kunci = kunciLogin(req, `reset:${cleanId}`);
+    if (sudahTerkunci(kunci)) {
+      return res.status(429).json({
+        message: 'Terlalu banyak percobaan reset kata sandi. Silakan coba lagi dalam beberapa menit.',
+      });
+    }
+
+    const { account, error, field } = await cekKecocokanAkunReset(cleanId, cleanIdentity);
+    if (!account) {
+      catatGagal(kunci);
+      return res.status(404).json({
+        field,
+        message: error || 'Verifikasi identitas gagal. Silakan ulangi proses dari awal.',
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await db.query('UPDATE pengguna SET password = ? WHERE id_pengguna = ?', [
+      hashedPassword,
+      account.id_pengguna,
+    ]);
+
+    percobaanLogin.delete(kunci);
+    percobaanLogin.delete(kunciLogin(req, account.username));
+    if (account.email) percobaanLogin.delete(kunciLogin(req, account.email));
+    if (account.nik) percobaanLogin.delete(kunciLogin(req, account.nik));
+
+    return res.json({
+      success: true,
+      message: `Kata sandi untuk ${account.nama_lengkap} berhasil diperbarui. Silakan masuk dengan kata sandi baru.`,
+    });
+  } catch (err) {
+    console.error('Error reset password:', err);
+    return res.status(500).json({
+      message: 'Gagal memperbarui kata sandi pada server.',
+    });
+  }
+};

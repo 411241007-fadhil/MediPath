@@ -5,6 +5,8 @@ const { verifyToken, authorizeRoles } = require('../middlewares/authMiddleware')
 
 router.post('/register', authController.register);
 router.post('/login', authController.login);
+router.post('/lupa-password/verifikasi', authController.verifyForgotPassword);
+router.post('/lupa-password/reset', authController.resetForgotPassword);
 router.get('/profile', verifyToken, authController.getProfile);
 router.put('/profile', verifyToken, authController.updateProfile);
 

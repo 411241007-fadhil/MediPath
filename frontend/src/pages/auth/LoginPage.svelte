@@ -4,9 +4,14 @@
     Eye,
     EyeOff,
     ArrowRight,
+    ArrowLeft,
     ShieldCheck,
     User,
     Lock,
+    KeyRound,
+    BadgeCheck,
+    CheckCircle2,
+    X,
     Ticket,
     Stethoscope,
     Pill,
@@ -16,12 +21,75 @@
   import api from '../../lib/api.js';
   import { loginUser, homeByRole } from '../../lib/auth.svelte.js';
   import { navigate, link } from '../../lib/router.svelte.js';
+  import toast from '../../lib/toast.svelte.js';
 
   let identifier = $state('');
   let password = $state('');
   let showPassword = $state(false);
   let errorMsg = $state('');
   let isSubmitting = $state(false);
+
+  // State Modal Lupa Kata Sandi (berlaku untuk Pasien, Admin Loket, Dokter, dan Apoteker)
+  let showForgotModal = $state(false);
+  let forgotStep = $state(1); // 1 = Verifikasi identitas, 2 = Buat kata sandi baru
+  let forgotIdentifier = $state('');
+  let forgotIdentityNumber = $state('');
+  let verifiedAccount = $state(null);
+  let newPassword = $state('');
+  let confirmNewPassword = $state('');
+  let showNewPassword = $state(false);
+  let showConfirmNewPassword = $state(false);
+  let forgotError = $state('');
+  let forgotErrorField = $state(''); // 'identifier' | 'identityNumber' | 'both' | ''
+  let forgotLoading = $state(false);
+
+  const ROLE_LABELS = {
+    pasien: 'Pasien',
+    admin_loket: 'Admin Loket',
+    admin: 'Admin Loket',
+    loket: 'Admin Loket',
+    dokter: 'Dokter',
+    apoteker: 'Apoteker',
+    farmasi: 'Apoteker',
+  };
+
+  function formatRoleLabel(role) {
+    if (!role) return 'Pengguna';
+    return ROLE_LABELS[String(role).toLowerCase()] || role;
+  }
+
+  function openForgotModal() {
+    const typed = identifier.trim();
+    forgotStep = 1;
+    if (/^\d{16}$/.test(typed)) {
+      forgotIdentifier = '';
+      forgotIdentityNumber = typed;
+    } else {
+      forgotIdentifier = typed;
+      forgotIdentityNumber = '';
+    }
+    verifiedAccount = null;
+    newPassword = '';
+    confirmNewPassword = '';
+    showNewPassword = false;
+    showConfirmNewPassword = false;
+    forgotError = '';
+    forgotErrorField = '';
+    showForgotModal = true;
+  }
+
+  function closeForgotModal() {
+    if (forgotLoading) return;
+    showForgotModal = false;
+    forgotError = '';
+    forgotErrorField = '';
+  }
+
+  function handleWindowKeydown(e) {
+    if (e.key === 'Escape' && showForgotModal && !forgotLoading) {
+      closeForgotModal();
+    }
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -44,7 +112,94 @@
       isSubmitting = false;
     }
   }
+
+  async function handleVerifyIdentity(e) {
+    e.preventDefault();
+    forgotError = '';
+    forgotErrorField = '';
+
+    if (!forgotIdentifier.trim() && !forgotIdentityNumber.trim()) {
+      forgotError = 'Email/Username dan NIK atau NIP wajib diisi.';
+      forgotErrorField = 'both';
+      toast.error(forgotError);
+      return;
+    }
+    if (!forgotIdentifier.trim()) {
+      forgotError = 'Email atau Username wajib diisi.';
+      forgotErrorField = 'identifier';
+      toast.error(forgotError);
+      return;
+    }
+    if (!forgotIdentityNumber.trim()) {
+      forgotError = 'NIK (Pasien) atau NIP (Petugas) wajib diisi.';
+      forgotErrorField = 'identityNumber';
+      toast.error(forgotError);
+      return;
+    }
+
+    forgotLoading = true;
+    try {
+      const res = await api.post('/auth/lupa-password/verifikasi', {
+        identifier: forgotIdentifier.trim(),
+        identityNumber: forgotIdentityNumber.trim(),
+      });
+
+      verifiedAccount = res.data.user;
+      forgotStep = 2;
+    } catch (err) {
+      const msg =
+        err.response?.data?.message ||
+        'Data akun tidak cocok. Periksa kembali input Anda.';
+      forgotError = msg;
+      forgotErrorField = err.response?.data?.field || 'both';
+      toast.error(msg);
+    } finally {
+      forgotLoading = false;
+    }
+  }
+
+  async function handleResetPassword(e) {
+    e.preventDefault();
+    forgotError = '';
+
+    if (newPassword.length < 6) {
+      forgotError = 'Kata sandi baru minimal 6 karakter.';
+      toast.error(forgotError);
+      return;
+    }
+
+    if (newPassword !== confirmNewPassword) {
+      forgotError = 'Konfirmasi kata sandi baru tidak cocok.';
+      toast.error(forgotError);
+      return;
+    }
+
+    forgotLoading = true;
+    try {
+      const res = await api.post('/auth/lupa-password/reset', {
+        identifier: forgotIdentifier.trim(),
+        identityNumber: forgotIdentityNumber.trim(),
+        newPassword,
+      });
+
+      identifier = forgotIdentifier.trim();
+      password = '';
+      errorMsg = '';
+      showForgotModal = false;
+      toast.success(
+        res.data?.message || 'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.'
+      );
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Gagal memperbarui kata sandi.';
+      forgotError = msg;
+      toast.error(msg);
+    } finally {
+      forgotLoading = false;
+    }
+  }
 </script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="min-h-dvh flex flex-col lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
   <!-- Sisi hero: ringkas sebagai header di mobile, tampil penuh di desktop -->
@@ -225,7 +380,16 @@
           </div>
 
           <div>
-            <label for="login-password" class="block text-sm font-bold text-ink mb-1.5 sm:mb-2">Kata sandi</label>
+            <div class="flex items-center justify-between gap-2 mb-1.5 sm:mb-2">
+              <label for="login-password" class="block text-sm font-bold text-ink">Kata sandi</label>
+              <button
+                type="button"
+                onclick={openForgotModal}
+                class="text-xs sm:text-[13px] font-bold text-tealMed hover:text-tealMed-hover transition-colors cursor-pointer"
+              >
+                Lupa kata sandi?
+              </button>
+            </div>
             <div class="relative group">
               <Lock
                 class="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400 transition-colors group-focus-within:text-tealMed pointer-events-none"
@@ -282,6 +446,242 @@
     </div>
   </section>
 </div>
+
+<!-- Modal Lupa Kata Sandi (Berlaku untuk Pasien, Admin Loket, Dokter, dan Apoteker) -->
+{#if showForgotModal}
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="forgot-modal-title"
+    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/50 backdrop-blur-[2px]"
+  >
+    <button
+      type="button"
+      aria-label="Tutup dialog"
+      onclick={closeForgotModal}
+      class="fixed inset-0 w-full h-full cursor-default"
+    ></button>
+
+    <div class="relative z-10 w-full max-w-[25rem] rounded-[26px] bg-white ring-1 ring-ink/[0.08] shadow-dock p-5 sm:p-7">
+      <div class="flex items-start justify-between gap-3 mb-4">
+        <div>
+          <span class="inline-flex items-center gap-1.5 rounded-full bg-tealMed-light text-tealMed text-[11px] font-bold uppercase tracking-[0.14em] px-3 py-1">
+            <KeyRound class="w-3.5 h-3.5" /> Pemulihan akun
+          </span>
+          <h2 id="forgot-modal-title" class="font-heading text-xl sm:text-2xl font-extrabold text-ink tracking-[-0.02em] mt-2">
+            {forgotStep === 1 ? 'Reset Kata Sandi' : 'Buat Kata Sandi Baru'}
+          </h2>
+          <p class="text-xs sm:text-sm text-muted mt-1 leading-relaxed">
+            {forgotStep === 1
+              ? 'Verifikasi identitas menggunakan Email/Username serta NIK (Pasien) atau NIP (Petugas).'
+              : 'Identitas terverifikasi. Masukkan kata sandi baru untuk akun Anda.'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onclick={closeForgotModal}
+          disabled={forgotLoading}
+          aria-label="Tutup"
+          class="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-ink hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+        >
+          <X class="w-5 h-5" />
+        </button>
+      </div>
+
+      {#if forgotError}
+        <div
+          role="alert"
+          class="mb-4 p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-start gap-2.5 text-rose-900 text-xs sm:text-sm"
+        >
+          <AlertCircle class="w-4 h-4 mt-0.5 shrink-0 text-rose-600" />
+          <span>{forgotError}</span>
+        </div>
+      {/if}
+
+      {#if forgotStep === 1}
+        <form onsubmit={handleVerifyIdentity} autocomplete="off" class="space-y-3.5" novalidate>
+          <div>
+            <label for="forgot-identifier" class="block text-sm font-bold text-ink mb-1.5">
+              Email atau Username
+            </label>
+            <div class="relative group">
+              <User
+                class="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] transition-colors pointer-events-none {forgotErrorField === 'identifier' || forgotErrorField === 'both'
+                  ? 'text-rose-500'
+                  : 'text-slate-400 group-focus-within:text-tealMed'}"
+              />
+              <input
+                id="forgot-identifier"
+                type="text"
+                autocomplete="off"
+                bind:value={forgotIdentifier}
+                oninput={() => {
+                  if (forgotErrorField === 'identifier' || forgotErrorField === 'both') {
+                    forgotErrorField = '';
+                  }
+                }}
+                placeholder="Contoh: ahmad.fauzi atau email"
+                class="w-full min-h-[46px] pl-12 pr-4 rounded-2xl border bg-white text-sm sm:text-base text-ink placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-[border-color,box-shadow] {forgotErrorField === 'identifier' || forgotErrorField === 'both'
+                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                  : 'border-slate-300 hover:border-slate-400 focus:ring-tealMed/15 focus:border-tealMed'}"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label for="forgot-identity-number" class="block text-sm font-bold text-ink mb-1.5">
+              NIK (Pasien) atau NIP (Petugas)
+            </label>
+            <div class="relative group">
+              <BadgeCheck
+                class="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] transition-colors pointer-events-none {forgotErrorField === 'identityNumber' || forgotErrorField === 'both'
+                  ? 'text-rose-500'
+                  : 'text-slate-400 group-focus-within:text-tealMed'}"
+              />
+              <input
+                id="forgot-identity-number"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                bind:value={forgotIdentityNumber}
+                oninput={() => {
+                  if (forgotErrorField === 'identityNumber' || forgotErrorField === 'both') {
+                    forgotErrorField = '';
+                  }
+                }}
+                placeholder="Masukkan 16 digit NIK atau NIP"
+                class="w-full min-h-[46px] pl-12 pr-4 rounded-2xl border bg-white text-sm sm:text-base text-ink placeholder:text-slate-400 focus:outline-none focus:ring-4 transition-[border-color,box-shadow] {forgotErrorField === 'identityNumber' || forgotErrorField === 'both'
+                  ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500/15'
+                  : 'border-slate-300 hover:border-slate-400 focus:ring-tealMed/15 focus:border-tealMed'}"
+              />
+            </div>
+          </div>
+
+          <div class="pt-1 flex items-center gap-2.5">
+            <button
+              type="button"
+              onclick={closeForgotModal}
+              disabled={forgotLoading}
+              class="min-h-[46px] px-4 rounded-2xl border border-slate-300 text-sm font-bold text-ink hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={forgotLoading}
+              class="flex-1 min-h-[46px] rounded-2xl bg-tealMed text-white text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 hover:bg-tealMed-hover transition-colors cursor-pointer"
+            >
+              <span>{forgotLoading ? 'Memverifikasi...' : 'Verifikasi Akun'}</span>
+              {#if !forgotLoading}
+                <ArrowRight class="w-4 h-4" />
+              {/if}
+            </button>
+          </div>
+        </form>
+      {:else}
+        <form onsubmit={handleResetPassword} autocomplete="off" class="space-y-3.5" novalidate>
+          {#if verifiedAccount}
+            <div class="p-3 rounded-2xl bg-tealMed-light/70 border border-tealMed/20 flex items-center gap-3">
+              <CheckCircle2 class="w-5 h-5 text-tealMed shrink-0" />
+              <div class="min-w-0">
+                <p class="text-sm font-bold text-ink truncate">{verifiedAccount.nama}</p>
+                <p class="text-xs font-semibold text-tealMed">
+                  Peran: {formatRoleLabel(verifiedAccount.role)}
+                </p>
+              </div>
+            </div>
+          {/if}
+
+          <div>
+            <label for="forgot-new-password" class="block text-sm font-bold text-ink mb-1.5">
+              Kata sandi baru
+            </label>
+            <div class="relative group">
+              <Lock
+                class="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400 transition-colors group-focus-within:text-tealMed pointer-events-none"
+              />
+              <input
+                id="forgot-new-password"
+                type={showNewPassword ? 'text' : 'password'}
+                autocomplete="new-password"
+                bind:value={newPassword}
+                placeholder="Minimal 6 karakter"
+                class="w-full min-h-[46px] pl-12 pr-12 rounded-2xl border border-slate-300 bg-white text-sm sm:text-base text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow]"
+              />
+              <button
+                type="button"
+                onclick={() => (showNewPassword = !showNewPassword)}
+                aria-label={showNewPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                class="absolute inset-y-0 right-0 w-12 flex items-center justify-center text-slate-500 hover:text-tealMed"
+              >
+                {#if showNewPassword}
+                  <EyeOff class="w-4 h-4" />
+                {:else}
+                  <Eye class="w-4 h-4" />
+                {/if}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label for="forgot-confirm-password" class="block text-sm font-bold text-ink mb-1.5">
+              Ulangi kata sandi baru
+            </label>
+            <div class="relative group">
+              <Lock
+                class="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-slate-400 transition-colors group-focus-within:text-tealMed pointer-events-none"
+              />
+              <input
+                id="forgot-confirm-password"
+                type={showConfirmNewPassword ? 'text' : 'password'}
+                autocomplete="new-password"
+                bind:value={confirmNewPassword}
+                placeholder="Ketik ulang kata sandi baru"
+                class="w-full min-h-[46px] pl-12 pr-12 rounded-2xl border border-slate-300 bg-white text-sm sm:text-base text-ink placeholder:text-slate-400 hover:border-slate-400 focus:outline-none focus:ring-4 focus:ring-tealMed/15 focus:border-tealMed transition-[border-color,box-shadow]"
+              />
+              <button
+                type="button"
+                onclick={() => (showConfirmNewPassword = !showConfirmNewPassword)}
+                aria-label={showConfirmNewPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                class="absolute inset-y-0 right-0 w-12 flex items-center justify-center text-slate-500 hover:text-tealMed"
+              >
+                {#if showConfirmNewPassword}
+                  <EyeOff class="w-4 h-4" />
+                {:else}
+                  <Eye class="w-4 h-4" />
+                {/if}
+              </button>
+            </div>
+          </div>
+
+          <div class="pt-1 flex items-center gap-2.5">
+            <button
+              type="button"
+              onclick={() => {
+                forgotStep = 1;
+                forgotError = '';
+                forgotErrorField = '';
+              }}
+              disabled={forgotLoading}
+              class="min-h-[46px] px-3.5 rounded-2xl border border-slate-300 text-sm font-bold text-ink hover:bg-slate-50 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <ArrowLeft class="w-4 h-4" />
+              <span>Kembali</span>
+            </button>
+            <button
+              type="submit"
+              disabled={forgotLoading}
+              class="flex-1 min-h-[46px] rounded-2xl bg-tealMed text-white text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 hover:bg-tealMed-hover transition-colors cursor-pointer"
+            >
+              <span>{forgotLoading ? 'Menyimpan...' : 'Simpan Kata Sandi'}</span>
+            </button>
+          </div>
+        </form>
+      {/if}
+    </div>
+  </div>
+{/if}
 
 <style>
   /* Hilangkan garis EKG pita lama dari .board::before agar tidak bertumpuk */
